@@ -8,14 +8,14 @@
 ### M1 — Read-only Context Inspector ✅ 内核已完成（`src/inspector.ts`）
 实现 surface 列表、role/tool/time/seq/preview、token estimate + provenance、delivery classifier、候选原因、preview revision。退出条件：只读模式不写 session；展示顺序与 DSH 原生 deriveMessages 一致。
 
-### M2 — Admission Guard ✅ 逻辑与测试完成（`src/truncate.ts`、`src/admission.ts`）
+### M2 — Admission Guard ✅ 逻辑与测试完成（`src/truncate.ts`、`src/admission.ts`；仅作为独占准入 seam 的 fallback）
 实现 tools/post-execute listener、tool-specific truncation、code-point safe slicing、rich block preservation、error handling 和统计。退出条件：大工具结果首次进入 surface 时已限幅；无后续 replacement；前序 waterfall 决策不被破坏。
 
-### M3 — Guarded toolResultPruner
-实现兼容 service、delivery guard、profile wiring 文档和 scope integration tests。退出条件：已交付节点 hash 不变；未交付节点可裁剪；unknown 状态 skip；内置 row 不再危险改写。
+### M3 — Guarded toolResultPruner ✅ 逻辑 + 独占 profile 接线完成（见 handoff / ADR 0002）
+该 shim 只能在没有 Live Compact 或其他 `toolResultPruner` owner 的 profile 中启用。共装 profile 不安装 shim；不能为“缓存安全”而覆盖另一个插件的服务。
 
-### M4 — Live Compact
-实现完成回合触发、cache spine/checkpoint floor、收益阈值/recent-turn keep window、balanced range planner、官方 compact/checkpoint API 和新活动时 abort/replan。退出条件：不越过旧 checkpoint；不重压旧卡；不处理活动回合；token 节省和范围可审计。
+### M4 — Live Compact（不自研，改为集成验收）
+不实现第二套 CompactionEngine。由 Billion Context 或 dsh-live-compact 单一负责自动历史压缩；本项目实现 owner/status diagnostics、provider-vs-surface 计量区分及冲突 fail-closed。
 
 ### M5 — Manual Prune UI/Command ✅ 命令形态完成（2026-12-01，见 ADR 0003）
 实现逐条/多选/完整组/整会话候选预览、确认、revision CAS、native surface replacement、Force 风险提示和 post-commit reload。退出条件：stale preview 返回 conflict；UI 不乐观删除；模型可见 projection 与原生读取一致。
@@ -24,8 +24,8 @@
 `src/session-view.ts`（surface revision，折入交付边界）、`scripts/m5-prune-command-test.mts`（24 项断言）。
 未做：Web GUI 面板与点选交互（需要 client 插件构建），命令的 undo。
 
-### M6 — Memory distillation
-实现项目事实/约束/决策/待办结构化记忆、source refs、版本化、去重和冲突处理。退出条件：压缩 transcript 不等于丢失项目状态；记忆来源可追溯；新事实可 supersede 旧事实。
+### M6 — Memory distillation（暂缓）
+不再默认实现第二套长历史摘要/记忆后端。先复用 Billion Context 的层级 compress/decompress；仅当有明确的结构化项目状态缺口时，再以独立 adapter RFC 评估，不复制其 transcript compression。
 
 ## 单元测试
 
@@ -45,7 +45,7 @@ Replacement：surfaceOp 精确三键；start/end 必须在 surface；按 surface
 3. 运行一个返回大文本的工具。
 4. 读取 session log，确认入场内容已限幅。
 5. 确认没有对已交付节点追加 tool/result replacement。
-6. 运行 compaction-basic，确认其消费 guarded pruner。
+6. 验证 profile 中只有一个 `toolResultPruner` provider；若 Live Compact 已拥有该服务，确认 Context Editor shim 未安装。
 7. Agent idle 时预览并提交一次 manual prune。
 8. 重新打开 session，确认 surface projection 一致。
 9. 运行 fork/resume/retry/cancel 并发场景。
@@ -91,3 +91,5 @@ Fixture 只保留 seq、event type、tool name、字符/token 数、hash、surfa
 - [ ] 插件禁用后原生 compaction 正常。
 - [ ] 测试报告区分结构级缓存保证与 provider 实测。
 - [ ] 兼容矩阵记录真实测试过的 DSH 版本。
+
+多插件联合验收与默认 owner 见 [08-plugin-coordination.md](08-plugin-coordination.md)。
