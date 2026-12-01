@@ -26,12 +26,12 @@
 3. **协同优先**：长历史压缩交给 Billion Context 或 Live Compact；thinking 改写交给 IoT；本项目不重复实现这些引擎。
 4. **尊重 append-only**：通过 DSH 支持的 surface replacement 操作形成模型可见投影，不直接编辑底层日志。
 5. **诚实报告缓存代价**：N→1 replacement 会从首个变化 token 起影响后续 prefix cache；不能承诺任意裁剪后仍完全命中缓存。
-6. **Preview before commit**：命令和 Branch 旁的手动裁剪按钮都先展示 revision 绑定的预览；按钮只提交安全候选，不自动使用 --force。
+6. **Explicit boundary, in-place truncation**：Branch 旁的回合裁剪按钮以当前回合结束位置为边界，直接截断当前 Session 的模型可见尾部；普通工具结果裁剪仍保留预览、revision 和写入保护。
 
 ## 手动裁剪入口
 
-在已完成的 Assistant 回合尾部，Context Editor 会在 DSH 原生 Branch 图标旁注册一个小型“手动裁剪”按钮。点击后先调用 DSH `ctx.uiWorkspace.forkSession()` 创建一个分支副本，但不打开或切换到它；预览与确认裁剪都在副本中执行，原对话不变。按钮不直接修改浏览器中的消息，也不复制一套裁剪算法。
+在已完成的 Assistant 回合尾部，Context Editor 会在 DSH 原生 Branch 图标旁注册“从此处截断上下文”按钮。点击即在当前 Session 中，以该回合结束为边界，将其后的模型可见 surface 尾部替换为空节点；不创建子 Session、不切换对话。DSH 的 append-only 日志和聊天转录仍保留，后续模型请求不再携带被截断的尾部。
 
-按钮依赖 DSH Client slot 与 Remote Commands 接口；具体位置、确认流程、失败关闭条件和兼容范围见手动裁剪按钮文档。
+按钮通过 DSH Client slot 与 Remote Commands 调用 Host 侧截断逻辑；所有权未确认或压缩节点跨越边界时 fail closed。详细语义、缓存影响和限制见手动裁剪按钮文档。
 
 目标是在减少长会话上下文成本的同时，最大限度保留稳定的系统提示、工具定义、历史前缀和已完成任务的关键状态；任何不确定状态都优先保留原文。
