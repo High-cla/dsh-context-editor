@@ -72,7 +72,7 @@ export function formatPlan(plan: PrunePlan, options: { verbose?: boolean; writeB
   }
   if (plan.eligibleCount === 0) {
     lines.push('nothing to prune automatically: every tool result is within budget or already delivered.')
-    if (delivered > 0) {
+    if (delivered > 0 && options.writeBlockReason === undefined) {
       lines.push('delivered nodes can only be rewritten with --force (prefix-cache cost); a smaller threshold needs a config change.')
     }
   } else if (options.writeBlockReason === undefined) {
