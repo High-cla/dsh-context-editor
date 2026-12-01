@@ -11,6 +11,7 @@ const React = {
   Fragment: Symbol.for('react.fragment'),
   createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
   useState: (initial) => [initial, () => {}],
+  useId: () => 'manual-prune-title-test',
 }
 const window = { __ModuleLoader__: { load(entry) { loaderEntry = entry } } }
 
@@ -59,6 +60,17 @@ const injected = registration.inject('session-123')
 const response = await injected.runPruneCommand('/context-prune')
 assert.equal(response.result.text, 'preview output')
 assert.equal(JSON.stringify(calls), JSON.stringify([['session-123', '/context-prune', []]]))
+
+const action = component({
+  useSession: () => false,
+  runPruneCommand: injected.runPruneCommand,
+})
+assert.equal(action.type, 'button')
+assert.equal(action.props['aria-label'], '手动裁剪上下文')
+const beforeClick = calls.length
+action.props.onClick()
+assert.equal(calls.length, beforeClick + 1, 'clicking the action requests a fresh Host preview')
+assert.equal(calls[calls.length - 1][1], '/context-prune')
 assert.ok(source.includes("'/context-prune apply ' + preview.revision + ' all'"))
 assert.ok(!source.includes("'/context-prune apply ' + preview.revision + ' all --force'"))
 

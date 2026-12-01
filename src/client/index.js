@@ -44,6 +44,7 @@ window.__ModuleLoader__.load({
 
     function ManualPruneAction(props) {
       const running = props.useSession((snapshot) => snapshot.running);
+      const titleId = React.useId();
       const [open, setOpen] = React.useState(false);
       const [busy, setBusy] = React.useState(false);
       const [preview, setPreview] = React.useState(null);
@@ -144,11 +145,11 @@ window.__ModuleLoader__.load({
         onClick: () => { if (!busy) setOpen(false); },
       }, h('section', {
         style: panelStyle, role: 'dialog', 'aria-modal': 'true',
-        'aria-labelledby': 'ce-manual-prune-title',
+        'aria-labelledby': titleId,
         onClick: (event) => event.stopPropagation(),
       },
       h('header', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 } },
-        h('strong', { id: 'ce-manual-prune-title', style: { fontSize: 15 } }, '手动裁剪上下文'),
+        h('strong', { id: titleId, style: { fontSize: 15 } }, '手动裁剪上下文'),
         h('button', {
           type: 'button', disabled: busy, onClick: () => setOpen(false),
           'aria-label': '关闭', style: secondaryButtonStyle,
