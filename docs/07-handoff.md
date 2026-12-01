@@ -14,7 +14,9 @@
 | M3 Guarded toolResultPruner | ✅ 完成（逻辑 + profile 接线实测，2026-12-01） | `src/pruner.ts`、`src/delivery.ts`、`scripts/m3-pruner-test.mts`（14 项断言） |
 | M4 Live Compact | ⬜ 未开始 | 前置裁决见 `docs/adr/0001-compaction-ownership.md`（建议：暂不接管） |
 | M5 Manual Prune Command | ✅ 完成（命令形态，2026-12-01） | `src/planner.ts`、`src/session-view.ts`、`src/prune-command.ts`、`scripts/m5-prune-command-test.mts`（24 项断言）、`docs/adr/0003-m5-command-form.md` |
-| M6 Memory distillation | ⬜ 未开始 | — |
+| M6 Memory distillation | ⏸ 暂缓（协同审计后改口径） | `src/outline.ts` 已落地（`/context-prune outline`） |
+| M7 Provider context status | ✅ 完成（2026-12-01） | `src/provider-status.ts`、`/context-prune provider`、`scripts/m7-provider-status-test.mts`（21 断言） |
+| M8 多插件协同守卫 | ✅ 完成（2026-12-01） | `src/external.ts`、`mountPruner` 单 owner + opt-in、`scripts/joint-acceptance.mts` |
 
 ## 2. 一条命令验证现状
 
@@ -250,6 +252,25 @@ WIRING OK
 - live 接线：`profiles/web/node_modules/dsh-context-editor` junction + `cordis.patch.yml` 末尾
   `- insert: [{ id: context-editor, name: dsh-context-editor, config: { admission: { enabled: false } } }]`。
   **改模块代码后必须重启 GUI**，patch 热加载不会重载已 import 的模块。
+
+### 6.4 多插件协同落地状态（2026-12-01）
+
+四项已实现并回归（`node scripts/check-all.mts` → 8 套全绿）：
+
+1. **单 owner**：`mountPruner()` 在 scope 已有 `toolResultPruner` 时 stand-down；探测抛错 fail-closed。
+2. **显式 opt-in**：`config.enabled !== true` 一律 stand-down（reason 含 `explicit opt-in`）。薄壳能被解析 ≠ 该接管。
+3. **外部 pointer 保护**：`src/external.ts` 识别 save-token / Billion / Live Compact marker，命中即原样放行。
+4. **provider 读数**：`/context-prune provider` 与 `preview` 头部第二行；本机 `unknown`（8787 连不上、8788 回 Anthropic 404，bili 是 DSH 内嵌 native 模式无独立端口）。
+
+### 6.5 live profile 清理（2026-12-01）
+
+`C:/Users/11/.dsh/profiles/web/node_modules/@deepseek-ai/dsh-compaction-tool-result-pruner` 原是指向
+`D:/git/dsh-context-editor/packages/pruner-shim` 的 junction（drop-in shim 实验遗留），已删除；删除后解析回落到
+`C:/Users/11/AppData/Roaming/npm/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-compaction-tool-result-pruner`
+（包名 `@deepseek-ai/dsh-compaction-tool-result-pruner`）。`packages/pruner-shim` 本体未动，需要时用 `scripts/link-shim.mts` 重建。
+清理后 `node scripts/joint-acceptance.mts` → `PASS toolResultPruner ownership — no extra pruner is wired; Live Compact keeps the service`。
+
+profile 实测启用清单（`package.json` `dsh.profile.bundles`）：`billion-context` / `dsh-live-compact` / `dsh-plugin-save-token` / `dsh-plugin-iot-thinking` 四个协同对象都在 bundles 中，即全部处于启用状态；IoT 依赖为 `link:D:/git/IoT-items-of-thoughts/dsh-plugin-iot-thinking@0.2.0`。
 
 ## 7. 环境陷阱（本机实测，踩过）
 
