@@ -66,8 +66,9 @@
 **spine 1.1.15 adapter：**
 
 - 仅只读识别/恢复旧卡片与其来源范围；不提交新 checkpoint，不编辑卡片，不删除 shadow 原文。
-- 若选定边界与不透明的旧卡片/来源范围交叠，不能无损确定保留侧时拒绝截断。
-- spine 的旧卡恢复行为不改变本插件“选中 turn 之后全部退出后续模型上下文”的语义；只保护外部卡片本身不被本插件写坏。
+- 最新 spine checkpoint 是手动裁剪的保留侧下限：若用户选中的 turn 早于该 checkpoint，截断会把受保护 checkpoint 留在 cut 的右侧，必须拒绝；若 checkpoint 位于保留前缀，则只读保留它，不改写卡片。
+- 若选定边界与不透明的旧卡片/来源范围交叠，不能无损确定卡片在保留侧还是被截断侧时拒绝截断。
+- spine 自身的“保留最近三轮”属于后台 compact 策略，不覆盖用户明确选定的手动 cut 边界；手动操作仍截断所选 turn 之后的全部模型可见 suffix，但绝不修改 spine 卡片/归档。
 
 **save-token / IoT 协作：**
 
@@ -82,7 +83,7 @@
 
 1. **按保留前缀建模。** 对 A → B → C → D 在 B 后截断，下一次请求是 A → B → new input。C/D 不再发送，不应把它们原有的 cache hit 直接算成损失。真正需要估计的是保留前缀在 provider 持久 cache 单元中的覆盖、保留前缀尾部未命中单元，以及模型/header/tool schema 等独立变化。
 2. **按模型和时段计价。** 价格表和 cache hit/miss 比率从当前 provider 定价/usage adapter 获取；不把某一个模型的固定倍率写死在核心算法中。
-3. **调度决策可解释。** 结合 retained-prefix cache coverage、距上次请求时间、cache 是否冷、请求是否可搭便车、上下文压力与预期后续请求量，产生 apply now / defer / refuse 决策及原因。用户点击仍是唯一写入意图；不能后台悄悄自动裁剪。若延迟执行，必须绑定原 surface revision，revision 变化即废弃旧计划。
+3. **调度决策可解释。** 结合 retained-prefix cache coverage、距上次请求时间、cache 是否冷、请求是否可搭便车、上下文压力与预期后续请求量，产生 apply now / defer / refuse 决策及原因。用户点击仍是唯一写入意图；若策略决定 defer，必须向 UI 明确显示等待原因，并绑定原 surface revision；revision 变化即废弃旧计划，不能在新上下文上自动套用旧边界。
 4. **下一请求实账对账。** 记录截断前估算与后续真实 usage 的 cacheReadTokens / provider cache-hit、cache-miss 等可用指标；更新预测偏差、实际节省与额外 miss 成本。provider 未返回可靠 usage 时标记 unknown，不伪造精确节省。
 5. **失败熔断。** 连续出现可归因于本插件的 append、provider mapping 或 usage reconciliation 错误时暂停自动调度，仅允许只读诊断，避免重复写入或错误结算。
 
