@@ -24,6 +24,8 @@ export const PRUNE_COMMAND = 'context-prune'
 export interface PruneCommandDeps {
   /** Resolve the pruner that belongs to the invoking agent's scope. */
   resolvePruner(agent: unknown): PrunerService | undefined
+  /** Fail-closed policy for external provider-owned context. */
+  writeBlockReason?(agent: unknown, session: unknown): string | undefined
 }
 
 /** Thousands-separated integer for report text. */
@@ -40,7 +42,7 @@ function num(value: number): string {
  * @param plan - plan to render.
  * @param options - `verbose` lists every candidate instead of only the eligible ones.
  */
-export function formatPlan(plan: PrunePlan, options: { verbose?: boolean } = {}): string {
+export function formatPlan(plan: PrunePlan, options: { verbose?: boolean; writeBlockReason?: string } = {}): string {
   const lines: string[] = []
   const delivered = plan.candidates.filter((candidate) => candidate.delivered).length
   const withinBudget = plan.candidates.filter((candidate) => candidate.state === 'within-budget').length
@@ -65,12 +67,15 @@ export function formatPlan(plan: PrunePlan, options: { verbose?: boolean } = {})
   }
 
   lines.push(`eligible: ${plan.eligibleCount} node(s) · ${num(plan.eligibleChars)} chars · ~${num(plan.eligibleTokens)} tok`)
+  if (options.writeBlockReason !== undefined) {
+    lines.push('write gate: blocked — ' + options.writeBlockReason + ' --force cannot override this ownership guard.')
+  }
   if (plan.eligibleCount === 0) {
     lines.push('nothing to prune automatically: every tool result is within budget or already delivered.')
     if (delivered > 0) {
       lines.push('delivered nodes can only be rewritten with --force (prefix-cache cost); a smaller threshold needs a config change.')
     }
-  } else {
+  } else if (options.writeBlockReason === undefined) {
     lines.push(`apply: /context-prune apply ${plan.revision} <ids|all>   (add --force to include delivered nodes)`)
   }
   return lines.join('\n')
@@ -168,7 +173,8 @@ export function createPruneCommand(deps: PruneCommandDeps): {
 
       if (verb === 'preview' || verb === 'list') {
         const verbose = words.includes('--all') || words.includes('--verbose')
-        return { kind: 'success', text: formatPlan(plan, { verbose }) }
+        const writeBlockReason = deps.writeBlockReason?.(agent, session)
+        return { kind: 'success', text: formatPlan(plan, { verbose, writeBlockReason }) }
       }
       if (verb !== 'apply') {
         return { kind: 'error', text: `context-prune: unknown subcommand "${verb}" (use preview, admission, outline <path>, or apply <revision> [ids|all] [--force]).` }
@@ -186,6 +192,10 @@ export function createPruneCommand(deps: PruneCommandDeps): {
           kind: 'success',
           text: `conflict: the surface changed since the preview (${revision} → ${plan.revision}).\nRe-run /context-prune and confirm again; nothing was written.`,
         }
+      }
+      const writeBlockReason = deps.writeBlockReason?.(agent, session)
+      if (writeBlockReason !== undefined) {
+        return { kind: 'error', text: 'context-prune: write refused — ' + writeBlockReason + ' --force cannot override this ownership guard. Nothing was written.' }
       }
       const selection = resolveSelection(plan, rest.slice(1).join(' '))
       if (selection.unknown.length > 0) {
