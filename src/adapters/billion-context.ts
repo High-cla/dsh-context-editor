@@ -5,12 +5,13 @@
  * ledger (~/.local/state/billion-context). It exposes no public API that maps a
  * DSH turn or seq onto its folded ranges, so this adapter never claims a mapping:
  * it reports what it could read, names the files, and lets the write gate decide.
- * Nothing here writes to, rebuilds or repairs bili state (docs/10, P2).
+ * Nothing here writes to, rebuilds or repairs bili state (docs/10, P2). Since the
+ * cut became request-side only (docs/09), the probe is informational: it never
+ * blocks a click, it only tells the receipt who else sees this Session's history.
  */
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { ManualContextAuthority } from '../write-guard.ts'
 
 export type BillionMode = 'absent' | 'native' | 'proxy' | 'unknown'
 

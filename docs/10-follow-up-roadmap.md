@@ -184,3 +184,21 @@
 - IoT thinking：[project repository](https://github.com/High-cla/IoT-items-of-thoughts)。
 - spine：[1.1.15 release](https://github.com/Tranquillitatis-Lab/dsh-live-compact/releases/tag/v1.1.15)。
 - 当前实现与限制：[PR #3](https://github.com/High-cla/dsh-context-editor/pull/3)。
+
+## 7. 机制改道（2026-12-01 定案，覆盖本文 P0/P1 的写入路径）
+
+**触发**：P0 第 5 项与 P1 的日志写入路径在真机造成两次会话损坏（`system/message does not match an open turn and step`、`turn/start does not open the expected turn`）。取证结论是格式层面的：V4 在空闲态没有合法位置能表达"静默移除 surface 节点"——需要 open turn+step 的类型在点击时不存在，自带花括号必然与运行时计数器撞号，唯一不需 turn/step 的 `user/message` 又必然投影进请求。三条事实固化为 `scripts/format-invariant-test.mts`。
+
+**改道**：裁剪改为**请求侧过滤**（用户 2026-12-01 选择 A 方案）。
+
+| 项 | 改道前 | 现在 |
+|---|---|---|
+| 生效点 | 写 `system/message` + `surfaceOp: replace` 进日志 | 包一层该 Session 的 `deriveMessages()` |
+| 状态 | 日志本身 | `$DSH_HOME/context-editor/cuts.json` + `agent/pre-step` 重装 |
+| 日志影响 | append 5 个事件 | 零写入 |
+| 重载/格式风险 | 高（两次真实损坏） | 无 |
+| GUI 文字 | 保留 | 保留（语义未变） |
+| P2 spine 守卫 | 需要（写日志会碰 checkpoint） | 删除（不写日志） |
+| P3 调度/对账/熔断 | 需要（写入可失败） | 删除（无写入）；只留成本模型 |
+
+**未采用但已文档化**：B 方案（`compaction/start|summary|end` + `compact-checkpoint` 卡片）是唯一"日志合法"的写法，代价见 `docs/09` §B。若将来 DSH 提供请求级 waterfall（或允许离线改写），应优先评估它而不是重开日志写入。

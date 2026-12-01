@@ -9,20 +9,20 @@
 
 | 项 | 状态 | 产物 |
 |---|---|---|
-| 主功能（turn 尾部截断） | ✅ P0 完成，P1 单一职责化 | `src/truncate-session.ts`、`src/client/index.js` |
-| Host 命令 `/context-prune truncate-message` | ✅ | `src/turn-cut-command.ts` |
+| 主功能（尾部裁剪） | ✅ **2026-12-01 22:5x 机制改道：请求侧过滤** | `src/cut-filter.ts`、`src/cut-store.ts`、`src/client/index.js` |
+| Host 命令 `/context-prune truncate-message` / `clear` | ✅ | `src/turn-cut-command.ts` |
 | 原子 idle gate | ✅ | `src/turn-cut-gate.ts` |
-| 最小 surface 抽象 | ✅ | `src/surface.ts` |
-| 外部 owner 闸门 | ✅ | `src/write-guard.ts` |
-| 写入格式合法性（turn/step 花括号） | ✅ 2026-12-01 回归修复 | `src/truncate-session.ts` `resolveBracket`、`scripts/session-format-legality-test.mts` |
-| 损坏会话日志修复工具 | ✅ | `scripts/session-log-repair.mts` |
+| 最小 surface 抽象 | ✅ 只余 `measureContent` | `src/surface.ts` |
+| cut point 持久化 + 重启重装 | ✅ | `src/cut-store.ts`、`src/index.ts`（`agent/pre-step`） |
+| 日志写入路径 | 🗑 2026-12-01 删除（格式不允许，见 §6.8） | 原 `truncate-session.ts` / `write-guard.ts` |
+| 损坏会话日志修复工具 | ✅ 扩为两类损坏（花括号外替换 + 合成 turn 撞号） | `scripts/session-log-repair.mts` |
 | 插件入口 | ✅ 只 inject `commands` | `src/index.ts` |
 | M1 Inspector / M2 Admission / M3 Pruner / M6 Outline / M7 Provider / M8 协同守卫 | 🗑 P1 已删除 | 见 §3 底部的删除清单 |
 | M4 Live Compact | ⬜ 不做 | `docs/adr/0001-compaction-ownership.md` |
-| P0 第 5 项（真实 Web profile 端到端） | ✅ 2026-12-01 真机 | 证据 §5.1（截断生效 + 重载可加载 + bili 重新锚定） |
-| P2 协作协议（bili / spine 只读） | ✅ | `src/adapters/billion-context.ts`、`src/adapters/spine-readonly.ts`、`scripts/p2-adapters-test.mts` |
-| P3 缓存成本与调度 | ✅ | `src/cache/{cost-model,scheduler,reconciliation,breaker}.ts`、`src/adapters/provider-usage.ts`、`scripts/p3-cache-test.mts` |
-| P4 发布验收 | ✅ 脚本 + 文档；矩阵/ canary 人工项待复核 | `scripts/release-acceptance.mts`、`docs/11-release-acceptance.md` |
+| P0 第 5 项（真实 Web profile 端到端） | ✅ 真机（日志写入版）；请求侧版待重启后复核 | 证据 §5.1 / §6.7 / §6.8 |
+| P2 协作协议 | ✅ 探测只做回执告知 | `src/adapters/billion-context.ts`、`scripts/billion-probe-test.mts` |
+| P3 缓存成本 | ✅ 只余成本模型 | `src/cache/cost-model.ts`、`scripts/cost-model-test.mts` |
+| P4 发布验收 | ✅ 脚本 + 文档；矩阵/canary 人工项待复核 | `scripts/release-acceptance.mts`、`docs/11-release-acceptance.md` |
 
 ## 2. 一条命令验证现状
 
@@ -33,15 +33,15 @@ cd /d/git/dsh-context-editor && node scripts/check-all.mts
 2026-12-01 实跑（exit 0）：
 
 ```text
-PASS scripts/cut-writer-test.mts                 MANUAL TURN TRUNCATION CONTRACT OK
-PASS scripts/turn-cut-safety-test.mts            MANUAL TURN TRUNCATION SAFETY OK
-PASS scripts/session-format-legality-test.mts    SESSION FORMAT LEGALITY OK
-PASS scripts/session-replace-probe.mts           REPLACE SEMANTICS OK
-PASS scripts/wiring-test.mts                     WIRING OK
-PASS scripts/p2-adapters-test.mts                P2 ADAPTERS OK
-PASS scripts/p3-cache-test.mts                   P3 CACHE OK
-PASS scripts/p4-audit-test.mts                   P4 AUDIT OK
-PASS scripts/release-acceptance.mts              RELEASE ACCEPTANCE OK · 3 manual row(s)
+PASS scripts/cut-filter-test.mts              CUT FILTER OK
+PASS scripts/cut-store-test.mts               CUT STORE OK
+PASS scripts/turn-cut-command-test.mts        CUT COMMAND OK
+PASS scripts/format-invariant-test.mts        FORMAT INVARIANTS OK
+PASS scripts/session-replace-probe.mts        REPLACE SEMANTICS OK
+PASS scripts/wiring-test.mts                  WIRING OK
+PASS scripts/billion-probe-test.mts           BILLION PROBE OK
+PASS scripts/cost-model-test.mts              COST MODEL OK
+PASS scripts/release-acceptance.mts           RELEASE ACCEPTANCE OK · 3 manual row(s)
 ALL CHECKS PASS
 ```
 
@@ -59,21 +59,26 @@ cd /d/git/dsh-context-editor && node scripts/wiring-test.mts   # 装载证据
 
 | 文件 | 作用 |
 |---|---|
-| `src/index.ts` | 插件入口：`name/inject(['commands'])/apply`，只注册一个命令 |
-| `src/turn-cut-command.ts` | `/context-prune truncate-message <assistantMessageId>`：用法、闸门、gate、回执渲染 |
+| `src/index.ts` | 插件入口：`name/inject(['commands'])/apply`；注册命令 + `agent/pre-step` 重装 cut point |
+| `src/turn-cut-command.ts` | `/context-prune truncate-message <id>` / `clear`：用法、gate、回执渲染 |
+| `src/cut-filter.ts` | `applyCut` 纯函数 + `installCutFilter`/`removeCutFilter`/`cutFilterState`（包 `deriveMessages`） |
+| `src/cut-store.ts` | cut point 存储（`$DSH_HOME/context-editor/cuts.json`，原子写，容错读） |
 | `src/turn-cut-gate.ts` | `runIdleWriteGate`：status → inbox → `runMaintenance` 原子 claim |
-| `src/truncate-session.ts` | `truncateContextAfterMessage`：边界定位、lineage、`CutLimits`、原地替换、`operationId`、`alreadyCut` |
-| `src/surface.ts` | `CutSession` / `measureContent` / `contentFingerprint` / `surfaceRevision` / `sessionCwd` |
-| `src/write-guard.ts` | `manual.contextAuthority` fail-closed 闸门 |
+| `src/surface.ts` | `measureContent`（码点计量，回执用） |
+| `src/adapters/billion-context.ts` | bili 只读探测（回执告知用） |
+| `src/cache/cost-model.ts` | 保留前缀/被丢弃后缀成本估算（需 `cache.prices`） |
 | `src/client/index.js` | `conversation.chat.assistant-actions` 剪刀按钮（lazy-CJS，remote.commands） |
-| `cordis.patch.yml` | bundle patch：只含 `manual.contextAuthority: unknown` |
-| `scripts/check-all.mts` | 一键跑 5 套检查 |
-| `scripts/session-format-legality-test.mts` | 持久化格式回归：写入后的日志必须能被安装版 `assertReleasedV4Relationships` 重放（带反证） |
-| `scripts/session-log-repair.mts` | 修复「写入落在花括号外」而损坏的会话日志（默认 dry-run，`--apply` 才写，原文件保留 `.before-repair`） |
-| `scripts/cut-writer-test.mts` | 写入契约：前缀保留、replacement 形状、幂等、跨边界拒绝、未知 id |
-| `scripts/turn-cut-safety-test.mts` | 限界 + 回执 + 命令拒绝分支 + gate 四步 |
-| `scripts/session-replace-probe.mts` | 真实 `Session`/`llm` 的 replacement 语义 |
+| `cordis.patch.yml` | bundle patch：只含注释掉的 `cache.prices` 示例 |
+| `scripts/check-all.mts` | 一键跑 9 套检查 |
+| `scripts/cut-filter-test.mts` | 过滤器契约：边界、`absent`/`already`、安装/移动/撤除、stale |
+| `scripts/cut-store-test.mts` | 存储：往返、幂等替换、`clear`、坏文件容错、`DSH_HOME` 路径 |
+| `scripts/turn-cut-command-test.mts` | 命令：回执字段、**零 `session.append`**、五类拒绝、持久化、`clear` |
+| `scripts/format-invariant-test.mts` | 格式事实：花括号外替换被拒、合成 turn 撞号被拒、空 system 投影 null 而空 user 投影消息 |
+| `scripts/session-replace-probe.mts` | 真实 `Session`/`llm` 的 replacement 语义（格式研究工具） |
 | `scripts/wiring-test.mts` | 真实 loader 按裸包名装载、命令注册/注销、依赖延迟到达、unwrap 形状 |
+| `scripts/billion-probe-test.mts` | bili 探测：proxy/native/absent/unknown、generation、不可读与坏 JSON |
+| `scripts/cost-model-test.mts` | warm/cold/unknown、部分覆盖、缓存读/写价差、clamp、confidence |
+| `scripts/session-log-repair.mts` | 修复两类损坏（花括号外替换、合成 turn 撞号）：默认 dry-run，`--apply` 才写，保留 `.before-repair` |
 | `scripts/fixtures/bare-apply-plugin.ts` | 反面样本：裸 `apply` 默认导出 → unwrap 后丢 `inject` |
 | `docs/06-runtime-recon.md` | M0 证据报告（历史，**仍必读**） |
 | `docs/08-plugin-coordination.md` + `docs/adr/0004` | 多插件单写入者与能力归属 |
@@ -342,6 +347,41 @@ installed relationships validator: OK
 **回归**：`scripts/session-format-legality-test.mts` —— 构造合法 V4 日志 → 截断 → 安装版 `assertReleasedV4Relationships` 重放；并带反证：把同一 replacement 写在花括号外必须抛 `does not match an open turn and step`。已注册进 `scripts/check-all.mts`（5 套）。
 
 **真实数据复核**：修复后的真实日志 + 固定 writer 的 5 个事件（maintenance turn 73，tombstone 覆盖 `5311`–`5315` 四个 surface 节点）交给安装版校验器 → `OK`。
+
+### 6.8 第二次事故：合成 turn 号撞号（2026-12-01 22:4x，已闭合）
+
+**现象**：§6.7 的修复版（先开 maintenance turn 再写 tombstone）在真机点了一次成功，但同一会话第二次重载失败：
+
+```text
+stored log is corrupt: SessionFormatError: turn/start does not open the expected turn
+```
+
+**根因**：运行时的 turn 计数器是**进程内状态**，不读日志。`dsh-agent-loop/lib/index.js:742` `const turn = phase.turn + 1`；插件自己开的 maintenance turn 用了 `lastTurn + 1`，用户下一次发消息时运行时也算出同一个号 → 日志里出现两个 `turn/start 3`，校验器 `relationships.ts:276` 要求 `data.turn === nextTurn`，重载即拒。
+
+现场（`session-3fb56f3b-d2cb-44e0-803e-feae65de71d8`）：合成骨架 seq 32–36（`turn/start 3` / `step/start` / tombstone `system/message` seq 34 / `step/end` / `turn/end`），其后运行时又写 `turn/start 3`（seq 39）。
+
+**结论（不可绕）**：空闲态无法合法写入静默删除——
+1. `system/message` 等需要 open turn **且** open step（`relationships.ts:269`），点击时没有；
+2. 自带花括号必然与运行时的计数器撞号（上面这条）；
+3. 唯一不需 turn/step 的 `user/message` 投影时返回消息本身（`dsh-session/lib/index.js:222`），空 content 也会进请求；而唯一投影为 `null` 的空 `system/message` 又必须有 open step。
+
+三条事实固化成可执行回归：`scripts/format-invariant-test.mts`。
+
+**会话修复**：`scripts/session-log-repair.mts` 增加第二类识别（"只含一个 surface replacement 的 turn 区间"= 合成骨架），与第一类一起删除并整体平移 `seq`/`Seq`/`Seqs` 引用：
+
+```text
+events: 49 last seq 48
+out-of-bracket replacements: none
+synthetic turns: 5 event(s) seq 32-36
+installed validator, before repair: turn/start does not open the expected turn
+after repair: 44 events, last seq 43
+installed relationships validator: OK
+backup: ...session.v4.jsonl.zstd.before-repair
+```
+
+**机制改道（用户 2026-12-01 决策，A 方案）**：裁剪改为**请求侧过滤**——cut point 存 `$DSH_HOME/context-editor/cuts.json`，`src/cut-filter.ts` 包一层该 Session 的 `deriveMessages()`（DSH 里唯一调用点是 `dsh-agent-loop/lib/index.js:1091` 的请求构建），日志零写入。B 方案（`compaction/start|summary|end` + `compact-checkpoint` 卡片）作为日志合法备选写进 `docs/09` §B，未采用（会多出压缩卡片、与 Live Compact/bili 争 owner、需延迟一个 turn）。
+
+**代价**：那次真机截断被回滚（会话回到截断前），需要在重启后重新点击；两次事故的两份损坏态备份都在（`.before-repair`）。
 ## 7. 环境陷阱（本机实测，踩过）
 
 - 直连 GitHub 被重置：`git -c http.proxy=http://127.0.0.1:7890 clone ...`

@@ -59,8 +59,8 @@ if (config === undefined) {
 } else if (!/id:\s*context-editor/.test(config)) {
   row('FAIL', 'profile wiring', 'no context-editor entry in the composed config of profile ' + profile)
 } else {
-  const attested = /contextAuthority:\s*dsh-surface/.test(config)
-  row('PASS', 'profile wiring', 'entry present in profile ' + profile + (attested ? ' · contextAuthority dsh-surface' : ' · contextAuthority NOT dsh-surface (writes stay refused)'))
+  const leftover = /contextAuthority:\s*/.test(config)
+  row('PASS', 'profile wiring', 'entry present in profile ' + profile + (leftover ? ' · a leftover contextAuthority key is still set (unused since 0.3.0)' : ''))
 }
 
 // 4. Third-party context owners installed in the same profile, for the record.
@@ -80,16 +80,23 @@ if (entryText.includes('post-execute')) {
   row('PASS', 'single ownership', 'no tools/post-execute admission in the entry')
 }
 
-const sources = ['index.ts', 'turn-cut-command.ts', 'truncate-session.ts', 'turn-cut-gate.ts', 'write-guard.ts', 'surface.ts']
+const sources = ['index.ts', 'turn-cut-command.ts', 'cut-filter.ts', 'cut-store.ts', 'turn-cut-gate.ts', 'surface.ts', 'adapters/billion-context.ts', 'cache/cost-model.ts']
 const forbidden = []
+const writes = []
 for (const file of sources) {
   const text = read(join(repo, 'src', file)) ?? ''
   for (const needle of ['sessions.fork', 'forkSession', 'openSession']) {
     if (text.includes(needle)) forbidden.push(file + ':' + needle)
   }
+  // The request-side cut must never touch the log: no append, no surface replacement.
+  for (const needle of ['session.append(', 'surfaceOp']) {
+    if (text.includes(needle)) writes.push(file + ':' + needle)
+  }
 }
 if (forbidden.length === 0) row('PASS', 'no fork / no navigation', 'no fork, forkSession or openSession call in the plugin sources')
 else row('FAIL', 'no fork / no navigation', forbidden.join(', '))
+if (writes.length === 0) row('PASS', 'log stays closed', 'no session.append or surfaceOp in the ' + sources.length + ' plugin source(s)')
+else row('FAIL', 'log stays closed', 'the cut must not write the log: ' + writes.join(', '))
 
 // 6. Documentation required by the release: button semantics, roadmap, acceptance.
 for (const doc of ['docs/09-manual-prune-button.md', 'docs/10-follow-up-roadmap.md', 'docs/11-release-acceptance.md']) {
@@ -104,7 +111,7 @@ if (missing.length === 0) row('PASS', 'check registry', registered.length + ' re
 else row('FAIL', 'check registry', 'missing ' + missing.join(', '))
 
 // 8. Canary and provider accounting stay manual: this machine cannot prove them.
-row('MANUAL', 'isolated canary', 'click the action in a throwaway Session and confirm: no fork, no navigation, no second admission writer')
+row('MANUAL', 'isolated canary', 'click the action in a throwaway Session and confirm: the next request omits the dropped messages, the log grows by none, and the GUI keeps the text')
 row('MANUAL', 'provider reconciliation', 'compare the receipt estimate with the next request usage; keep unknown when the provider reports none')
 
 const width = Math.max(...rows.map(([status]) => status.length))

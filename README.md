@@ -1,35 +1,37 @@
 # DSH Context Editor
 
-面向 DeepSeek Harness（DSH）的**用户显式 Session 尾部截断**插件：在已完成的 Assistant 回合之后原地截断当前 Session 的模型可见 surface，不 fork、不导航、不删日志。
+面向 DeepSeek Harness（DSH）的**用户显式 Session 尾部裁剪**插件：在同一条会话里，把模型可见的上下文收回到用户点击的那条消息为止——不 fork、不导航、不写日志。
 
-当前版本 `0.2.0-rc.1`（package 仍 private；P2/P3/P4 已落地，发布矩阵见 docs/11）。职责边界与阶段计划以 [docs/10-follow-up-roadmap.md](docs/10-follow-up-roadmap.md) 为准。
+当前版本 `0.3.0-rc.1`（package 仍 private）。职责边界与阶段计划见 [docs/10-follow-up-roadmap.md](docs/10-follow-up-roadmap.md)，语义与格式证据见 [docs/09-manual-prune-button.md](docs/09-manual-prune-button.md)。
 
-## 当前能力（P1 之后）
+## 当前能力
 
 | 能力 | 位置 |
 |---|---|
 | 回合尾部按钮（`conversation.chat.assistant-actions`） | `src/client/index.js` |
-| Host 命令 `/context-prune truncate-message <assistantMessageId>` | `src/turn-cut-command.ts` |
+| Host 命令 `/context-prune truncate-message <assistantMessageId>` / `clear` | `src/turn-cut-command.ts` |
 | 原子 idle gate（status → inbox → `runMaintenance`） | `src/turn-cut-gate.ts` |
-| 原地后缀替换 + lineage 追溯 + 幂等回执 | `src/truncate-session.ts` |
-| 外部 owner fail-closed 闸门（`manual.contextAuthority`） | `src/write-guard.ts` |
-| 最小 surface 抽象（计量 / 指纹 / revision） | `src/surface.ts` |
-| Billion Context 只读探测 + 写入裁决（P2） | `src/adapters/billion-context.ts` |
-| Live Compact checkpoint 只读下限（P2） | `src/adapters/spine-readonly.ts` |
-| 保留前缀成本模型 / 调度 / 对账 / 熔断（P3） | `src/cache/*.ts` |
-| 真实 usage 采样与归一（P3） | `src/adapters/provider-usage.ts` |
+| 请求侧过滤器（`applyCut` + 包一层 `deriveMessages`） | `src/cut-filter.ts` |
+| cut point 持久化 + 重启自动重装 | `src/cut-store.ts`、`src/index.ts` |
+| 码点计量（回执） | `src/surface.ts` |
+| Billion Context 只读探测（仅回执告知） | `src/adapters/billion-context.ts` |
+| 保留前缀/被丢弃后缀成本估算 | `src/cache/cost-model.ts` |
 
-插件只注册一个命令，不再挂 `tools/post-execute`。自动准入压缩归 save-token、thinking 改写归 IoT、provider 侧长历史折叠归 billion-context、旧卡片归 spine/live-compact。
+插件只注册一个命令和一个 `agent/pre-step` 钩子，不挂 `tools/post-execute`，不 `provide` 任何服务。自动准入压缩归 save-token、thinking 改写归 IoT、provider 侧长历史折叠归 billion-context、旧卡片归 spine/live-compact。
 
 ## 语义
 
-点击某个已完成 Assistant 回合的剪刀按钮 = 选定边界：该回合及之前保留，其后当前 Session 的模型可见 surface 尾部被替换为一个空 `system/message`（`surfaceOp: {op:'replace', startSeq, endSeq}`），`sourceEventSeqs` 完整覆盖被替换节点。
+点击某个已完成回合的剪刀按钮 = 选定边界：**那条消息保留，其后所有模型可见消息不再发送**。
 
-写入位置必须落在一个**打开的 turn + step** 里（DSH 重载时的格式要求）：空闲时先开一个 maintenance turn，写完立刻关掉；日志尾部本来就有打开的 turn/step 时直接写进去。空 `content` 的 tombstone 不投影给 provider。
+实现方式是请求侧过滤：DSH 每个 provider 请求都由 `Session.deriveMessages()` 派生（唯一调用点是 agent loop 的请求构建），插件在该 Session 对象上包一层，把边界之后的消息剪掉。因此：
 
-DSH append-only 日志与 UI 转录仍然保留；本操作不回滚工具副作用、文件变更、inbox、请求 header/config 或第三方插件账本。无法证明安全（running、排队 input、无原子 gate、lineage 跨边界、超限）时一律拒绝写入，没有 force 绕过。
+- **Session 日志一个字节都不写**：没有 append、没有 surface replacement、没有合成 turn；重载、fork、compaction、第三方插件都不受影响。
+- **GUI 转录原样保留**：DSH 没有删除转录文字的 API，唯一能让文字消失的是 fork。验收口径是「模型看不到」，不是「界面上消失」。
+- **跨重启仍生效**：cut point 存在 `$DSH_HOME/context-editor/cuts.json`，`agent/pre-step` 按 Session id 重装；文件损坏按空处理。
+- **不安全的时机一律拒绝**：running、有排队 input、无原子 gate、未知 messageId、已是最后一条 —— 都没有副作用。
+- **缓存代价照实说**：被丢弃的后缀不再发送，但它此前可能已被 provider 缓存；配了 `cache.prices` 才给金额估算，否则回执写 `cache: not priced`。
 
-缓存代价以**保留前缀**与下一次真实 provider usage 为依据：被截断的 suffix 不再发送，不能把它此前的 cache hit 全部记作损失。profile 配了 `cache.prices` 才排程（压力高直接 apply、usage 未知或暖缓存无收益时 defer 并给原因）；没配就照常截断，回执写 `cache: not priced`。
+为什么不能写进日志（三条格式事实，含可执行回归）：见 [docs/09 §为什么日志不参与](docs/09-manual-prune-button.md)。日志合法的备选方案（借用 `compaction/*` 三元组 + checkpoint 卡片）记录在同文 §B，当前未采用。
 
 ## 验证
 
@@ -37,7 +39,7 @@ DSH append-only 日志与 UI 转录仍然保留；本操作不回滚工具副作
 cd /d/git/dsh-context-editor && node scripts/check-all.mts
 ```
 
-九套检查：`cut-writer-test`、`turn-cut-safety-test`、`session-format-legality-test`、`session-replace-probe`、`wiring-test`、`p2-adapters-test`、`p3-cache-test`、`p4-audit-test`、`release-acceptance`。
+九套检查：`cut-filter-test`、`cut-store-test`、`turn-cut-command-test`、`format-invariant-test`、`session-replace-probe`、`wiring-test`、`billion-probe-test`、`cost-model-test`、`release-acceptance`。
 
 发布验收单独跑（只读，输出 PASS/FAIL/MANUAL/INFO）：
 
@@ -45,7 +47,7 @@ cd /d/git/dsh-context-editor && node scripts/check-all.mts
 cd /d/git/dsh-context-editor && node scripts/release-acceptance.mts
 ```
 
-写坏过的会话日志可以用 `node scripts/session-log-repair.mts <session.v4.jsonl.zstd> [--apply]` 修（默认只报告，原文件保留 `.before-repair`）。
+历史遗留的损坏会话日志（两类：花括号外替换、合成 turn 撞号）可用 `node scripts/session-log-repair.mts <session.v4.jsonl.zstd> [--apply]` 修 —— 默认只报告，原文件保留 `.before-repair`。
 
 ## 文档导航
 
@@ -55,9 +57,9 @@ cd /d/git/dsh-context-editor && node scripts/release-acceptance.mts
 - [安全边界与数据一致性](docs/04-safety-and-consistency.md)
 - [实施现状与测试](docs/05-implementation-and-tests.md)
 - [M0 运行时勘察](docs/06-runtime-recon.md)（DSH 0.2.2-rc.5 实测证据）
+- [手动裁剪按钮（含格式证据与 B 方案）](docs/09-manual-prune-button.md)
 - [交接说明](docs/07-handoff.md)
 - [多插件协同](docs/08-plugin-coordination.md)
-- [手动裁剪按钮](docs/09-manual-prune-button.md)
-- [后续开发路线图](docs/10-follow-up-roadmap.md)（职责边界权威入口）
-- [发布与运行验收](docs/11-release-acceptance.md)（版本矩阵 / canary / 审计字段）
+- [发布与运行验收](docs/11-release-acceptance.md)
 - 历史 ADR：[0001](docs/adr/0001-compaction-ownership.md) · [0002（已废弃）](docs/adr/0002-m3-pruner-replacement.md) · [0003](docs/adr/0003-m5-command-form.md) · [0004](docs/adr/0004-plugin-coordination.md)
+  

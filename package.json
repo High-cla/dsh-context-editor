@@ -1,9 +1,9 @@
 {
   "name": "dsh-context-editor",
-  "version": "0.2.0-rc.1",
+  "version": "0.3.0-rc.1",
   "private": true,
   "type": "module",
-  "description": "Cut the model-visible DSH context at a completed turn boundary, in place",
+  "description": "Cut the model-visible DSH context at a message boundary: request-side filter, the log stays untouched",
   "main": "src/index.ts",
   "exports": {
     ".": "./src/index.ts",

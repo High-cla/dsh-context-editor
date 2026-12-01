@@ -9,15 +9,10 @@
 - insert:
     - id: context-editor
       name: dsh-context-editor
-      config:
-        # Writes fail closed until this profile attests that the plugin owns the
-        # DSH model-visible surface. Set to `attested` only after verifying that no
-        # other plugin rewrites the same surface suffix (docs/08-plugin-coordination.md).
-        manual:
-          contextAuthority: unknown
+      config: {}
+        # The cut is request-side only: no log write, no service, no attestation.
         # Optional cache price table (USD per million tokens). Without it the cut
-        # still runs, but its cost is reported as `cache: not priced` instead of
-        # estimated, and no scheduling decision is made (docs/10, P3).
+        # still runs, but its cost is reported as `cache: not priced`.
         # cache:
         #   prices:
         #     inputPerMTok: 1

@@ -1,305 +1,216 @@
 /**
- * `/context-prune truncate-message <messageId>`: the one host command this
- * plugin exposes.
+ * /context-prune — record where the model-visible context ends.
  *
- * A click on the Assistant action chooses the boundary; the host resolves the
- * turn, refuses unless the agent's idle phase can be claimed atomically, and
- * replaces the current surface suffix with one empty system node. Nothing is
- * forked, nothing is navigated, and the append-only log keeps every event.
- *
- * The write is also gated by the Billion Context probe (P2) and by read-only
- * Live Compact checkpoints (P2, enforced inside the writer). When the profile
- * supplies a price table, the cut becomes a measured cost decision (P3) and the
- * receipt carries the audit trail P4 requires.
+ * The click never writes the Session log: it stores a cut point and installs a
+ * request-side filter on the live Session, so every later provider request carries
+ * the kept prefix only. docs/09-manual-prune-button.md carries the format evidence
+ * for why an in-place log edit is impossible at idle time.
  */
 import type { CommandInvocation, CommandResult } from '@deepseek-ai/dsh-commands'
-import type { CutSession } from './surface.ts'
-import { truncateContextAfterMessage } from './truncate-session.ts'
-import type { CutPlanFacts, TruncateContextResult } from './truncate-session.ts'
-import { assessBillionCut } from './adapters/billion-context.ts'
-import type { BillionProbe } from './adapters/billion-context.ts'
-import { findSpineCheckpoints } from './adapters/spine-readonly.ts'
-import { latestUsageSample } from './adapters/provider-usage.ts'
-import type { UsageSample } from './adapters/provider-usage.ts'
+import type { ContentBlock } from '@deepseek-ai/dsh-llm'
+import { measureContent } from './surface.ts'
+import { installCutFilter, removeCutFilter } from './cut-filter.ts'
+import type { MessageLike } from './cut-filter.ts'
+import { clearCut, readCut, saveCut } from './cut-store.ts'
+import type { CutPoint } from './cut-store.ts'
 import { estimateCutCost } from './cache/cost-model.ts'
-import type { CacheState, CutCostEstimate, ProviderPrices } from './cache/cost-model.ts'
-import { breakerBlockReason, recordFailure, recordSuccess } from './cache/breaker.ts'
-import type { BreakerState, FailureKind } from './cache/breaker.ts'
-import { decideCutSchedule } from './cache/scheduler.ts'
-import { reconcileCut } from './cache/reconciliation.ts'
-import type { ManualContextAuthority } from './write-guard.ts'
+import type { ProviderPrices } from './cache/cost-model.ts'
+import { probeBillionContext } from './adapters/billion-context.ts'
+import type { BillionProbe } from './adapters/billion-context.ts'
 
-/** Command name; the client action calls it through DSH remote commands. */
+/** Registered command name. */
 export const CUT_COMMAND = 'context-prune'
-
-/** Characters-per-token heuristic; every number derived from it is labelled estimated. */
-const CHARS_PER_TOKEN = 4
-
-function tokensOf(chars: number): number {
-  return Math.ceil(Math.max(0, chars) / CHARS_PER_TOKEN)
+/** The Session slice a cut reads. */
+export interface CutSurface {
+  readonly id?: string
+  readonly log: readonly { readonly seq: number; readonly type: string; readonly data?: any }[]
+  readonly surface: { readonly nodes: readonly number[] }
+  readonly header?: { readonly id?: string }
+  eventAt(seq: number): any
+  deriveEventMessage(event: unknown): any
+  deriveMessages(): readonly MessageLike[]
 }
 
-/** Thousands-separated integer for report text. */
-function num(value: number): string {
-  return value.toLocaleString('en-US')
-}
-
-/** Fixed-point dollars, small enough to show sub-cent savings. */
-function usd(value: number): string {
-  return '$' + value.toFixed(6)
-}
-
-/** Optional cache pricing and measurements; absent means "not priced". */
-export interface CachePolicy {
-  readonly prices?: ProviderPrices
-  readonly cacheTtlMs?: number
-  /** Context usage divided by the model window, when the host can measure it. */
-  pressure?(): number | undefined
-  /** Milliseconds since the last provider request in this Session. */
-  sinceLastRequest?(): number | undefined
-}
-
-/** Dependencies the command needs from its mounting plugin. */
+/** Host services the command needs. */
 export interface CutCommandDeps {
-  /** Fail-closed ownership policy for external provider-owned context. */
-  writeBlockReason?(agent: unknown, session: unknown): string | undefined
-  /**
-   * Run one write inside the host's atomically-claimed idle phase.
-   * `Agent.runMaintenance` is the gate: it throws when a turn or another
-   * maintenance task already owns the agent.
-   */
-  runIdleWrite?<T>(agent: unknown, task: (signal: AbortSignal) => T | Promise<T>): Promise<T>
-  /** Operator attestation, used by the Billion Context verdict. */
-  attestation?: ManualContextAuthority
-  /** Read-only Billion Context probe; absent means the profile has no bili. */
-  billionProbe?(session: unknown): BillionProbe
-  /** Cache pricing; when absent the cut is applied and reported as unpriced. */
-  cache?: CachePolicy
-  /** Host-owned circuit breaker; absent means no suspension across clicks. */
-  breaker?: BreakerState
+  /** Claim the agent's idle phase; throws when the Session is busy. */
+  runIdleWrite: (agent: unknown, task: (signal: AbortSignal) => Promise<unknown>) => Promise<unknown>
+  /** Cut-point file for this profile. */
+  cutFile: () => string
+  /** Optional price table; without it the cut is reported as unpriced. */
+  cache?: { readonly prices?: ProviderPrices; readonly cacheTtlMs?: number }
+  /** Read-only provider-ownership probe, informational only. */
+  billionProbe?: (session: unknown) => BillionProbe
+  /** Clock, injected for deterministic tests. */
+  now?: () => Date
+  /** Operation id length, in hex characters. */
+  operationLength?: number
 }
 
-const USAGE = 'usage: /context-prune truncate-message <assistantMessageId>'
-
-/** Attribute one failure to the part of this plugin that produced it. */
-function classifyFailure(message: string): FailureKind {
-  if (/reconcil/i.test(message)) return 'reconcile'
-  if (/billion|provider|mapping/i.test(message)) return 'mapping'
-  return 'append'
+/** Thousands-separated integer. */
+function num(value: number | undefined): string {
+  return typeof value === 'number' ? value.toLocaleString('en-US') : 'unknown'
 }
 
-function refusal(reason: string): CommandResult {
-  return { kind: 'error', text: 'context-prune: truncate refused — ' + reason + ' Nothing was written.' }
-}
-
-/** Cache state for this Session, judged from a real usage sample only. */
-function cacheStateFor(usage: UsageSample | undefined, elapsedMs: number, ttlMs: number): CacheState {
-  if (usage === undefined) return 'unknown'
-  return elapsedMs < ttlMs && (usage.cachedTokens ?? 0) > 0 ? 'warm' : 'cold'
-}
-
-/** Estimate the cut from measured sizes plus the last reported usage. */
-function estimateFor(
-  facts: Pick<CutPlanFacts, 'keptChars' | 'removedChars'>,
-  usage: UsageSample | undefined,
-  prices: ProviderPrices,
-  cacheState: CacheState,
-): CutCostEstimate {
-  const retainedTokens = tokensOf(facts.keptChars)
-  const removedTokens = tokensOf(facts.removedChars)
-  return estimateCutCost({
-    retainedTokens,
-    ...(usage === undefined ? {} : { retainedCachedTokens: Math.min(usage.cachedTokens ?? 0, retainedTokens) }),
-    removedTokens,
-    removedCachedTokens: 0,
-    prices,
-    cacheState,
-  })
-}
-
-/** One audit line for the cache decision (P3/P4). */
-function cacheLine(estimate: CutCostEstimate, decision: string, reason: string): string {
-  return 'cache: ' + estimate.cacheState
-    + ' · saved ~' + usd(estimate.estimatedSavedUsd)
-    + ' / extra ~' + usd(estimate.estimatedExtraCostUsd)
-    + ' · net ~' + usd(estimate.netSavedUsd)
-    + ' (' + estimate.confidence + ')'
-    + ' · decision: ' + decision + ' — ' + reason
-}
-
-/** Build the pre-write planner bound to one Session and price table. */
-function makePlanner(session: CutSession, policy: CachePolicy & { prices: ProviderPrices }) {
-  const ttlMs = policy.cacheTtlMs ?? 300_000
-  return (facts: CutPlanFacts): { decision: 'apply' | 'defer' | 'refuse'; reason: string } => {
-    const usage = latestUsageSample(session.log)
-    const elapsed = policy.sinceLastRequest?.() ?? 0
-    const estimate = estimateFor(facts, usage, policy.prices, cacheStateFor(usage, elapsed, ttlMs))
-    const schedule = decideCutSchedule({
-      estimate,
-      ...(policy.pressure?.() === undefined ? {} : { pressureRatio: policy.pressure?.() as number }),
-      msSinceLastRequest: elapsed,
-      cacheTtlMs: ttlMs,
-      revision: facts.revision,
-    })
-    return { decision: schedule.decision, reason: schedule.reason }
+/** Code points of one message list. */
+function charsOf(messages: readonly MessageLike[]): number {
+  let total = 0
+  for (const message of messages) {
+    const content = (message as { content?: readonly ContentBlock[] }).content
+    if (Array.isArray(content)) total += measureContent(content)
   }
+  return total
+}
+
+/** Rough provider-token estimate from characters; never presented as measured. */
+function tokensFromChars(chars: number): number {
+  return Math.round(chars / 4)
+}
+
+/** Turn that owns one model-visible message, when the log still resolves it. */
+export function turnOfMessage(session: CutSurface, messageId: string): number | undefined {
+  let boundarySeq: number | undefined
+  for (const seq of session.surface.nodes) {
+    let message: { id?: unknown } | null = null
+    try {
+      message = session.deriveEventMessage(session.eventAt(seq))
+    } catch {
+      message = null
+    }
+    if (message !== null && message !== undefined && message.id === messageId) {
+      boundarySeq = seq
+      break
+    }
+  }
+  if (boundarySeq === undefined) return undefined
+  let turn: number | undefined
+  for (const event of session.log) {
+    if (event.seq > boundarySeq) break
+    if (event.type === 'turn/start' && typeof event.data?.turn === 'number') turn = event.data.turn
+  }
+  return turn
+}
+
+/** Operation id: a short fingerprint of the cut that is stable across clicks. */
+function operationId(sessionId: string, cut: CutPoint, length: number): string {
+  const digest = createHash('sha256')
+    .update(sessionId).update('\u0000')
+    .update(cut.afterMessageId).update('\u0000')
+    .update(String(cut.turn ?? '')).update('\u0000')
+    .update(String(cut.keptMessages))
+  return digest.digest('hex').slice(0, Math.max(4, length))
+}
+
+/** One refusal. */
+function failure(text: string): CommandResult {
+  return { kind: 'error', text }
+}
+
+/** Cost line; unpriced unless the profile supplies prices. */
+function cacheLine(deps: CutCommandDeps, keptChars: number, droppedChars: number): string {
+  const prices = deps.cache?.prices
+  if (prices === undefined) return 'cache: not priced (no cache.prices in this profile); the cut still applies'
+  const estimate = estimateCutCost({
+    retainedTokens: tokensFromChars(keptChars),
+    removedTokens: tokensFromChars(droppedChars),
+    prices,
+    cacheState: 'unknown',
+  })
+  return 'cache: retained ~' + num(estimate.retainedTokens) + ' token(s) re-read once at input price after the cut ('
+    + estimate.confidence + '); dropped ~' + num(estimate.removedTokens) + ' token(s) per request'
+}
+
+/** The provider-ownership line; purely informational now that nothing is written. */
+function billionLine(probe: BillionProbe | undefined): string | undefined {
+  if (probe === undefined) return undefined
+  const generation = probe.generation === undefined ? '' : ' · generation ' + probe.generation
+  return 'billion-context: ' + probe.mode + generation + ' (informational; this plugin writes no provider or log state)'
 }
 
 /**
  * Build the command definition.
- * @param deps - host services the command needs.
+ * @param deps - host services.
  */
 export function createCutCommand(deps: CutCommandDeps): {
   readonly name: string
   readonly description: string
-  readonly input: { readonly hint: string }
-  handler(invocation: CommandInvocation): CommandResult | Promise<CommandResult>
+  readonly recordInput: boolean
+  readonly handler: (invocation: CommandInvocation) => Promise<CommandResult>
 } {
   return {
     name: CUT_COMMAND,
-    description: 'Cut the current model-visible context after one completed Assistant turn',
-    input: { hint: 'truncate-message <assistantMessageId>' },
-    handler(invocation: CommandInvocation): CommandResult | Promise<CommandResult> {
-      const agent = (invocation as unknown as { agent?: unknown }).agent
-      const session = (agent as { session?: unknown } | null | undefined)?.session
-      if (session === undefined || session === null) {
-        return { kind: 'error', text: 'context-prune: this agent exposes no session.' }
-      }
+    description: 'Cut the model-visible context after a completed message (the transcript keeps everything).',
+    recordInput: true,
+    async handler(invocation: CommandInvocation): Promise<CommandResult> {
       const words = String((invocation as unknown as { rawInput?: string }).rawInput ?? '').trim().split(/\s+/).filter(Boolean)
-      if (words[0] !== 'truncate-message') {
-        return { kind: 'error', text: 'context-prune: unknown subcommand ' + (words[0] ?? '(none)') + '.\n' + USAGE }
+      const verb = words[0] ?? ''
+      const argument = words[1] ?? ''
+      const agent = invocation.agent as unknown as { session?: CutSurface }
+      const session = agent.session
+      if (session === undefined || typeof session.deriveMessages !== 'function') {
+        return failure('this invocation has no Session to cut; nothing was changed.')
       }
-      const messageId = words[1]
-      if (messageId === undefined || words.length !== 2) {
-        return { kind: 'error', text: 'context-prune: truncate-message needs exactly one Assistant message id.\n' + USAGE }
+      const sessionId = typeof session.id === 'string' && session.id !== '' ? session.id : session.header?.id
+      if (sessionId === undefined) return failure('this Session exposes no id; refusing so a cut point cannot leak into another Session.')
+
+      if (verb === 'clear') {
+        const removedFilter = removeCutFilter(session)
+        const removedCut = clearCut(deps.cutFile(), sessionId)
+        if (!removedFilter && !removedCut) return failure('no cut point is set for this Session; nothing was changed.')
+        return { kind: 'success', text: 'cut cleared for this Session; later requests carry the full model-visible history again' }
       }
-      const writeBlockReason = deps.writeBlockReason?.(agent, session)
-      if (writeBlockReason !== undefined) return refusal(writeBlockReason)
-
-      // P3 item 5: after repeated plugin-attributable failures, writes stop and
-      // only read-only diagnostics are allowed.
-      const breakerBlocked = deps.breaker === undefined ? undefined : breakerBlockReason(deps.breaker)
-      if (breakerBlocked !== undefined) return refusal(breakerBlocked)
-
-      // P2: provider-side ownership is decided from read evidence, not from the
-      // optimistic assumption that a writable local surface is writable upstream.
-      let probe: BillionProbe | undefined
-      if (deps.billionProbe !== undefined) {
-        try {
-          probe = deps.billionProbe(session)
-        } catch (error) {
-          return refusal('the Billion Context probe failed (' + (error instanceof Error ? error.message : String(error)) + '), so provider ownership is unverified.')
-        }
-        const biliBlock = assessBillionCut(probe, { attestation: deps.attestation ?? 'unknown' })
-        if (biliBlock !== undefined) return refusal(biliBlock)
+      if (verb !== 'truncate-message' || argument === '') {
+        return failure('usage: /context-prune truncate-message <assistantMessageId> | /context-prune clear')
       }
 
-      // The write runs inside the host's true-idle maintenance phase. That phase is
-      // claimed atomically, so a click racing a running turn cannot append a
-      // replacement into a surface that is still being driven.
-      const gate = deps.runIdleWrite
-      if (gate === undefined) {
-        return refusal('this host cannot prove the Session is idle (no atomic maintenance gate).')
-      }
-      const prices = deps.cache?.prices
-      const cutSession = session as CutSession
-      const checkpoints = findSpineCheckpoints(cutSession.log)
-
-      return (async (): Promise<CommandResult> => {
-        try {
-          const result: TruncateContextResult = await gate(agent, async (signal: AbortSignal) => {
-            if (signal.aborted) {
-              throw new Error('the idle maintenance task was cancelled before writing.')
-            }
-            return truncateContextAfterMessage(
-              cutSession,
-              messageId,
-              prices === undefined ? {} : { plan: makePlanner(cutSession, { ...deps.cache, prices }) },
-            )
-          })
-          if (result.deferred === true) {
-            if (result.decision === 'refuse') {
-              return refusal(result.decisionReason ?? 'the scheduler refused this cut')
-            }
-            return {
-              kind: 'success',
-              text: [
-                'context-prune: deferred — ' + (result.decisionReason ?? 'the scheduler asked to wait') + '.',
-                'nothing was written; the decision is bound to the surface revision it was made on, and a revision change discards it.',
-                'the click stays pending: run the same command again when the reason no longer applies.',
-              ].join('\n'),
-            }
+      try {
+        return await deps.runIdleWrite(agent, async (): Promise<CommandResult> => {
+          const messages = session.deriveMessages() as readonly MessageLike[]
+          const index = messages.findIndex((message) => message !== null && typeof message === 'object' && message.id === argument)
+          if (index < 0) {
+            return failure('no model-visible message with id ' + argument + ' is in this Session; nothing was changed.')
           }
-          if (!result.truncated) {
-            if (result.alreadyCut) {
-              return {
-                kind: 'success',
-                text: 'context unchanged: turn ' + result.turn + ' is already cut at the end of the model-visible context (replacement seq ' + result.replacementSeq + '); nothing was written.'
-                  + '\noperation ' + result.operationId,
-              }
-            }
-            return {
-              kind: 'success',
-              text: 'context unchanged: turn ' + result.turn + ' is already the end of the model-visible context; nothing was written.',
-            }
+          const kept = messages.slice(0, index + 1)
+          const dropped = messages.slice(index + 1)
+          if (dropped.length === 0) {
+            return failure('that message is already the last model-visible message in this Session; nothing was changed.')
           }
-
-          // P4 audit: numbers, decision and reconciliation status, never a copy of
-          // the removed message bodies.
-          const usage = latestUsageSample(cutSession.log)
-          const ttlMs = deps.cache?.cacheTtlMs ?? 300_000
-          const elapsed = deps.cache?.sinceLastRequest?.() ?? 0
-          const estimate = prices === undefined
-            ? undefined
-            : estimateFor(
-              { keptChars: result.keptChars ?? 0, removedChars: result.removedChars },
-              usage,
-              prices,
-              cacheStateFor(usage, elapsed, ttlMs),
-            )
+          const keptChars = charsOf(kept)
+          const droppedChars = charsOf(dropped)
+          const cut: CutPoint = {
+            afterMessageId: argument,
+            ...(turnOfMessage(session, argument) === undefined ? {} : { turn: turnOfMessage(session, argument) }),
+            keptMessages: kept.length,
+            droppedMessages: dropped.length,
+            createdAt: (deps.now?.() ?? new Date()).toISOString(),
+          }
+          installCutFilter(session, argument)
+          const probe = session.deriveMessages() as readonly MessageLike[]
+          if (probe.length !== kept.length) {
+            removeCutFilter(session)
+            return failure('the request filter did not take effect ('
+              + String(probe.length) + ' message(s) instead of ' + String(kept.length) + '); nothing was changed.')
+          }
+          saveCut(deps.cutFile(), sessionId, cut)
           const lines = [
-            'truncated current Session after turn ' + result.turn
-              + ' · boundary: turn/end seq ' + result.boundarySeq
-              + ' · kept that turn and its prefix',
-            'kept ' + num(result.keptNodes ?? 0) + ' surface node(s) · approximately ' + num(result.keptChars ?? 0)
-              + ' characters (~' + num(tokensOf(result.keptChars ?? 0)) + ' tokens, estimated from characters)',
-            'removed ' + result.removedMessages + ' model-visible message(s) across ' + result.removedNodes
-              + ' surface node(s) · approximately ' + num(result.removedChars) + ' characters (~'
-              + num(tokensOf(result.removedChars)) + ' tokens, estimated)',
-            'surface replacement seq ' + result.replacementSeq + '; only model requests drop the removed suffix',
-            'the GUI transcript is append-only by design (DSH has no in-place transcript deletion), so the removed messages stay visible here — a session fork is the only way to make them disappear from the UI',
-          ]
-          if (estimate === undefined) {
-            lines.push('cache: not priced (no cache.prices in this profile); decision: apply — the cut was applied without a cost model')
-          } else {
-            const schedule = decideCutSchedule({
-              estimate,
-              ...(deps.cache?.pressure?.() === undefined ? {} : { pressureRatio: deps.cache?.pressure?.() as number }),
-              msSinceLastRequest: elapsed,
-              cacheTtlMs: ttlMs,
-              revision: result.operationId,
-            })
-            lines.push(cacheLine(estimate, schedule.decision, schedule.reason))
-            const pending = reconcileCut({ estimate, prices, before: usage ?? { inputTokens: 0 } })
-            lines.push('reconciliation: ' + pending.status + ' — ' + pending.note)
-          }
-          lines.push('spine: ' + checkpoints.length + ' Live Compact checkpoint(s) kept read-only; none was created, edited or deleted')
-          if (probe !== undefined) {
-            lines.push('billion-context: ' + probe.mode + (probe.generation === undefined ? '' : ' · generation ' + probe.generation) + ' · mapping ' + probe.mapping)
-          }
-          lines.push('operation ' + result.operationId + '; repeated clicks on this boundary reuse it instead of appending another replacement')
-          lines.push('the next request may have a lower provider prefix-cache hit beyond the truncation point.')
-          if (deps.breaker !== undefined) recordSuccess(deps.breaker)
+            'cut point set after ' + (cut.turn === undefined ? 'the message' : 'turn ' + String(cut.turn)) + ' · boundary message ' + argument,
+            'kept ' + num(kept.length) + ' model-visible message(s) · approximately ' + num(keptChars) + ' characters (~' + num(tokensFromChars(keptChars)) + ' tokens, estimated)',
+            'dropped ' + num(dropped.length) + ' message(s) after it · approximately ' + num(droppedChars) + ' characters (~' + num(tokensFromChars(droppedChars)) + ' tokens, estimated) — every later request in this Session omits them',
+            'the stored log is untouched: nothing was appended or replaced, so reload, forking and the other plugins stay unaffected',
+            'the GUI transcript keeps every message (DSH cannot delete transcript text in place; a session fork is the only way)',
+            'cut point: ' + deps.cutFile() + ' (this Session only; /context-prune clear removes it)',
+            cacheLine(deps, keptChars, droppedChars),
+            ...(deps.billionProbe === undefined ? [] : [billionLine(deps.billionProbe(session)) ?? '']),
+            'operation ' + operationId(sessionId, cut, deps.operationLength ?? 16),
+          ].filter((line) => line !== '')
           return { kind: 'success', text: lines.join('\n') }
-        } catch (error) {
-          const message = error instanceof Error ? error.message : String(error)
-          if (deps.breaker !== undefined) recordFailure(deps.breaker, classifyFailure(message))
-          return {
-            kind: 'error',
-            text: 'context-prune: truncate refused — ' + message + ' Nothing was changed.',
-          }
-        }
-      })()
+        }) as CommandResult
+      } catch (error) {
+        return failure(error instanceof Error ? error.message : String(error))
+      }
     },
   }
 }
+
+/** Local import kept at the bottom so the module reads top-down. */
+import { createHash } from 'node:crypto'

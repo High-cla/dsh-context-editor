@@ -1,22 +1,21 @@
 /**
- * dsh-context-editor — cut the model-visible context at a completed turn boundary.
+ * dsh-context-editor — end the model-visible context at a message the user picks.
  *
- * One Assistant action and one command. The append-only transcript keeps every
- * event; the surface loses the suffix after the chosen turn, in place, with no
- * fork and no navigation (docs/09-manual-prune-button.md).
+ * One Assistant action, one command, one request-side filter. Clicking never writes
+ * the Session log: the cut is a recorded boundary plus a per-Session filter over
+ * \`deriveMessages()\`, so every later provider request carries the kept prefix and
+ * the append-only transcript stays intact (docs/09-manual-prune-button.md).
  *
- * Admission-time truncation, pruner ownership, provider readings and surface
- * inspection were removed in P1 (docs/10-follow-up-roadmap.md): those payloads
- * belong to save-token, Live Compact and Billion Context, and this plugin stays
- * limited to the turn boundary the user clicked.
+ * Everything this plugin used to own — admission, pruner ownership, provider
+ * readings, surface inspection — was removed in P1 (docs/10-follow-up-roadmap.md).
  */
 import type { Context } from '@deepseek-ai/cordis'
-import type { CutSession } from './surface.ts'
-import { createCutCommand } from './turn-cut-command.ts'
+import { CUT_COMMAND, createCutCommand } from './turn-cut-command.ts'
+import type { CutSurface } from './turn-cut-command.ts'
 import { runIdleWriteGate } from './turn-cut-gate.ts'
+import { installCutFilter, cutFilterState } from './cut-filter.ts'
+import { defaultCutFile, readCut } from './cut-store.ts'
 import { probeBillionContext } from './adapters/billion-context.ts'
-import { manualWriteBlockReason } from './write-guard.ts'
-import type { ManualContextAuthority } from './write-guard.ts'
 import type { ProviderPrices } from './cache/cost-model.ts'
 
 /** Cordis plugin name. */
@@ -26,18 +25,11 @@ export const inject = ['commands']
 
 /** Plugin configuration. */
 export interface Config {
-  /**
-   * Writes stay disabled until the profile attests that this plugin owns the
-   * DSH surface. `unknown` (the default) refuses every write instead of guessing.
-   */
-  readonly manual?: { readonly contextAuthority?: ManualContextAuthority }
-  /**
-   * Optional cache price table (USD per million tokens). Without it the cut is
-   * still applied, but its cost is reported as unpriced instead of estimated.
-   */
+  /** Cut-point file; defaults to \`$DSH_HOME/context-editor/cuts.json\`. */
+  readonly cutFile?: string
+  /** Optional cache price table (USD per million tokens) for the receipt estimate. */
   readonly cache?: {
     readonly prices?: ProviderPrices
-    /** Provider prefix-cache lifetime, in milliseconds. */
     readonly cacheTtlMs?: number
   }
 }
@@ -51,28 +43,53 @@ function sessionIdOf(session: unknown): string | undefined {
 }
 
 /**
- * Install the plugin: one command, one write gate, no hooks.
+ * Re-install a stored cut on a Session that was reopened after a restart.
+ * @param session - agent Session, when the agent has one.
+ * @param cutFile - cut-point file.
+ */
+function reapplyStoredCut(session: unknown, cutFile: string): void {
+  if (session === null || typeof session !== 'object') return
+  if (cutFilterState(session) !== undefined) return
+  const sessionId = sessionIdOf(session)
+  if (sessionId === undefined) return
+  const cut = readCut(cutFile, sessionId)
+  if (cut === undefined) return
+  try {
+    installCutFilter(session, cut.afterMessageId)
+  } catch {
+    // A Session without deriveMessages() cannot carry the filter; the click path reports it.
+  }
+}
+
+/**
+ * Install the plugin: one command and one restored-state hook.
  * @param ctx - composed plugin context.
  * @param config - user configuration from the profile patch.
  */
 export function apply(ctx: Context, config: Config = {}): void {
-  const authority = config.manual?.contextAuthority ?? 'unknown'
+  const cutFile = config.cutFile?.trim() !== undefined && config.cutFile?.trim() !== '' ? (config.cutFile as string) : defaultCutFile()
   ctx.effect(function* registerCutCommand() {
     yield ctx.commands.register(createCutCommand({
       // Status, queued input, then the atomically-claimed idle phase (src/turn-cut-gate.ts).
-      runIdleWrite: (target: unknown, task: (signal: AbortSignal) => unknown) => runIdleWriteGate(target, task),
-      writeBlockReason: (_agent, session) => manualWriteBlockReason(authority, session as CutSession),
-      attestation: authority,
-      // P2: read-only evidence about provider-side ownership.
+      runIdleWrite: (target: unknown, task: (signal: AbortSignal) => Promise<unknown>) => runIdleWriteGate(target, task),
+      cutFile: () => cutFile,
       billionProbe: (session) => probeBillionContext({ sessionId: sessionIdOf(session) }),
       ...(config.cache === undefined ? {} : { cache: config.cache }),
     }))
-  }, 'context-editor: /context-prune truncate-message')
+  }, 'context-editor: /' + CUT_COMMAND + ' truncate-message')
+
+  ctx.effect(function restoreStoredCuts() {
+    const dispose = ctx.on('agent/pre-step', async ({ agent }: { agent?: { session?: CutSurface } }, next?: () => Promise<unknown>) => {
+      if (agent?.session !== undefined) reapplyStoredCut(agent.session, cutFile)
+      return typeof next === 'function' ? await next() : undefined
+    })
+    return () => { if (typeof dispose === 'function') dispose() }
+  }, 'context-editor: restore stored cut points')
 }
 
 /**
  * Plugin object, not the bare `apply`: the loader unwraps to `default` before
- * reading `inject` (`cordis-plugin-loader/lib/index.js:812`), and a bare
+ * reading `inject` (cordis-plugin-loader/lib/index.js:812), and a bare
  * function there silently drops the dependency declaration.
  */
 export default { name, inject, apply }

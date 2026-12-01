@@ -2,23 +2,23 @@
 import { spawnSync } from 'node:child_process'
 
 const scripts = [
-  // Writer contract: in-place suffix replacement, idempotence, boundary refusal.
-  'scripts/cut-writer-test.mts',
-  // Safety contract: lineage/size/time limits, atomic idle gate, command refusals.
-  'scripts/turn-cut-safety-test.mts',
-  // Persisted format: the written log must reload through the installed validator.
-  'scripts/session-format-legality-test.mts',
+  // Request-side filter: boundary semantics, statuses, install/restore.
+  'scripts/cut-filter-test.mts',
+  // Cut-point store: per-Session round trip, tolerant reads, default location.
+  'scripts/cut-store-test.mts',
+  // Command contract: record a cut, prove zero log writes, refuse clearly.
+  'scripts/turn-cut-command-test.mts',
+  // Format invariants: why the cut cannot be written into the Session log.
+  'scripts/format-invariant-test.mts',
   // Real Session surface: replacement semantics against the vendored session code.
   'scripts/session-replace-probe.mts',
   // Real loader: bare-name import from a profile root, activation, late services.
   'scripts/wiring-test.mts',
-  // P2: Billion Context / spine probes and their fail-closed verdicts.
-  'scripts/p2-adapters-test.mts',
-  // P3: retained-prefix cost model, scheduling and reconciliation.
-  'scripts/p3-cache-test.mts',
-  // P4: audit receipt, deferral and cross-plugin refusals through the command.
-  'scripts/p4-audit-test.mts',
-  // P4: release matrix and profile wiring, read-only.
+  // Billion Context probe: mode evidence only, never a mapping claim.
+  'scripts/billion-probe-test.mts',
+  // Cache cost model: retained prefix priced apart from the removed suffix.
+  'scripts/cost-model-test.mts',
+  // Release matrix and profile wiring, read-only.
   'scripts/release-acceptance.mts',
 ]
 

@@ -1,0 +1,119 @@
+#!/usr/bin/env node
+// Command contract: record a cut, install the filter, write nothing, refuse clearly.
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createCutCommand } from '../src/turn-cut-command.ts'
+import { readCut } from '../src/cut-store.ts'
+import { cutFilterState } from '../src/cut-filter.ts'
+
+const dir = mkdtempSync(join(tmpdir(), 'cut-command-'))
+const cutFile = join(dir, 'cuts.json')
+
+const log = [
+  { seq: 0, type: 'turn/start', data: { turn: 1 } },
+  { seq: 1, type: 'system/message', data: { turn: 1, step: 1 } },
+  { seq: 2, type: 'user/message', data: { id: 'user-1' } },
+  { seq: 3, type: 'assistant/message', data: { turn: 1, step: 1, message: { id: 'assistant-1' } } },
+  { seq: 4, type: 'turn/end', data: { turn: 1 } },
+  { seq: 5, type: 'turn/start', data: { turn: 2 } },
+  { seq: 6, type: 'user/message', data: { id: 'user-2' } },
+  { seq: 7, type: 'assistant/message', data: { turn: 2, step: 1, message: { id: 'assistant-2' } } },
+  { seq: 8, type: 'turn/end', data: { turn: 2 } },
+]
+const projection = new Map<number, unknown>([
+  [1, { id: 'system-1', role: 'system', content: [{ type: 'text', text: 'prompt' }] }],
+  [2, { id: 'user-1', role: 'user', content: [{ type: 'text', text: 'first question' }] }],
+  [3, { id: 'assistant-1', role: 'assistant', content: [{ type: 'text', text: 'first answer' }] }],
+  [6, { id: 'user-2', role: 'user', content: [{ type: 'text', text: 'later question' }] }],
+  [7, { id: 'assistant-2', role: 'assistant', content: [{ type: 'text', text: 'later answer' }] }],
+])
+
+let appended = 0
+function makeAgent() {
+  const session = {
+    id: 'session-test',
+    log,
+    surface: { nodes: [1, 2, 3, 6, 7] },
+    eventAt(seq: number) { return log[seq] },
+    deriveEventMessage(event: { seq: number }) { return projection.get(event.seq) ?? null },
+    deriveMessages() { return [...projection.values()] },
+    append() { appended += 1; throw new Error('the cut must never append to the Session log') },
+    status: 'idle',
+    inbox: { nextTurn: [], nextStep: [] },
+  }
+  return { session, status: 'idle', inbox: { nextTurn: [], nextStep: [] }, append() {} }
+}
+
+const deps = {
+  runIdleWrite: async (_agent: unknown, task: (signal: AbortSignal) => Promise<unknown>) => await task(new AbortController().signal),
+  cutFile: () => cutFile,
+  now: () => new Date('2026-12-01T12:00:00.000Z'),
+  billionProbe: () => ({ mode: 'native' as const, sessionSeen: true, generation: 1790662649762, mapping: 'unavailable' as const, sources: [] }),
+}
+const command = createCutCommand(deps)
+const invoke = (rawInput: string, agent: unknown) => command.handler({ agent, rawInput } as never)
+
+// 1. A cut keeps the boundary message and drops the rest of the requests.
+const agent = makeAgent()
+const ok = await invoke(' truncate-message assistant-1', agent)
+assert.equal(ok.kind, 'success')
+const text = ok.kind === 'success' ? String(ok.text) : ''
+assert.match(text, /cut point set after turn 1 · boundary message assistant-1/)
+assert.match(text, /dropped 2 message\(s\) after it/)
+assert.match(text, /the stored log is untouched/)
+assert.match(text, /the GUI transcript keeps every message/)
+assert.match(text, /cut point: .*cuts\.json \(this Session only/)
+assert.match(text, /cache: not priced/)
+assert.match(text, /billion-context: native · generation 1790662649762/)
+assert.match(text, /operation [0-9a-f]{16}/)
+assert.doesNotMatch(text, /later answer/)
+assert.equal(appended, 0, 'the command must not append to the Session log')
+
+// 2. The filter is live on the Session and the cut is persisted.
+assert.equal((agent.session.deriveMessages() as readonly unknown[]).length, 3)
+assert.equal(cutFilterState(agent.session)?.afterMessageId, 'assistant-1')
+const stored = readCut(cutFile, 'session-test')
+assert.equal(stored?.afterMessageId, 'assistant-1')
+assert.equal(stored?.droppedMessages, 2)
+assert.equal(stored?.keptMessages, 3)
+assert.equal(stored?.createdAt, '2026-12-01T12:00:00.000Z')
+assert.equal(stored?.turn, 1)
+
+// 3. Unknown message id: refused, nothing recorded.
+const unknownAgent = makeAgent()
+const unknown = await invoke(' truncate-message nope', unknownAgent)
+assert.equal(unknown.kind, 'error')
+assert.match(String((unknown as { text: string }).text), /no model-visible message with id nope/)
+assert.equal(cutFilterState(unknownAgent.session), undefined)
+
+// 4. The last message cannot be a boundary.
+const lastAgent = makeAgent()
+const last = await invoke(' truncate-message assistant-2', lastAgent)
+assert.equal(last.kind, 'error')
+assert.match(String((last as { text: string }).text), /already the last model-visible message/)
+
+// 5. A busy Session is refused by the gate before anything is touched.
+const busy = makeAgent()
+const busyCommand = createCutCommand({ ...deps, runIdleWrite: async () => { throw new Error('the Session is not idle (status: running); refusing to write.') } })
+const busyResult = await busyCommand.handler({ agent: busy, rawInput: ' truncate-message assistant-1' } as never)
+assert.equal(busyResult.kind, 'error')
+assert.match(String((busyResult as { text: string }).text), /not idle/)
+assert.equal(cutFilterState(busy.session), undefined)
+
+// 6. clear removes both the live filter and the stored point.
+const cleared = await invoke(' clear', agent)
+assert.equal(cleared.kind, 'success')
+assert.equal(agent.session.deriveMessages().length, 5)
+assert.equal(readCut(cutFile, 'session-test'), undefined)
+const clearedAgain = await invoke(' clear', agent)
+assert.equal(clearedAgain.kind, 'error')
+
+// 7. Unknown verb prints usage.
+const usage = await invoke(' nope', makeAgent())
+assert.equal(usage.kind, 'error')
+assert.match(String((usage as { text: string }).text), /usage: \/context-prune/)
+
+rmSync(dir, { recursive: true, force: true })
+console.log('CUT COMMAND OK')
