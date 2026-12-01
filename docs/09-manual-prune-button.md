@@ -1,40 +1,38 @@
 # 09. 手动裁剪按钮
 
-## 位置与触发时机
+## 位置与边界
 
-Client half 注册 DSH 的 `conversation.chat.assistant-actions` slot，动作 ID 为 `context-editor-manual-prune`，排序值为 `Number.MAX_SAFE_INTEGER`，排在插件动作列表末位。DSH 0.2.2-rc.5 的 `TurnTailNodeView` 将该 slot 作为 `MessageIconActions.extraActions` 渲染，而原生 Branch 按钮紧随其后，因此插件按钮与 Branch 位于同一组操作图标中，并尽可能紧贴原生 Branch。
+Client half 注册 DSH 的 `conversation.chat.assistant-actions` slot，动作 ID 为 `context-editor-manual-prune`，排序值为 `Number.MAX_SAFE_INTEGER`。DSH 0.2.2-rc.5 的 `TurnTailNodeView` 将该 slot 作为 `MessageIconActions.extraActions` 渲染，与原生 Branch 位于同一组操作图标中。
 
-该 slot 属于已完成 Assistant 回合的消息操作区，不是空白新会话输入框，也不是会话标题栏。只有存在持久 `messageId` 的回合尾部才会渲染此动作。
+该 slot 的 owner 提供最终 Assistant 消息的 `messageId`。按钮把它传给 Host；Host 在当前 Session 中定位对应的 `assistant/message`，读取其 turn 编号，再找到该轮的 `turn/end` 作为截断边界。这样不从渲染顺序猜测 seq，也不依赖 DOM。
 
-参考实现：`bowenliang123/dsh-context` 使用同一 slot 注册 Context 跳转按钮；本插件复用其 `ctx.slots.inject/register` 模式，不使用 DOM 查询、MutationObserver 或宿主私有 React 组件。
+## 单击行为
 
-## 交互流程
+1. 仅当当前 Session 空闲、且该回合有持久 Assistant messageId 时显示可用按钮。
+2. 单击直接调用当前 Session 的 `/context-prune truncate-message <messageId>`。点击即表示用户选定边界，不再额外弹预览或确认。
+3. Host 解析 turn/end，并按当前 surface 顺序区分边界之前/之后的节点。替换 lineage 会递归追溯到原始 surface seq；不会错误地把“稍后写入、但仍位于历史前缀”的 replacement seq 当成后续轮次。
+4. Host 用一个空 `system/message`，通过原生 `surfaceOp: { op: 'replace', startSeq, endSeq }` 和完整 `sourceEventSeqs` 替换边界之后的连续 surface 尾部。空 system 节点投影为 `null`，所以后续模型请求保留该回合及以前的消息，不再携带尾部消息。
+5. 若当前 surface 已没有可见后续内容，操作是 no-op。重复点击也不会不断添加空 replacement。
 
-1. 点击“手动裁剪”，Client 调用 DSH 原生 `ctx.uiWorkspace.forkSession(sessionId)` 创建当前会话的分支副本。该方法内部复用 `ctx.sessions.fork`、处理继承标题，但**不会调用 `openSession`，也不会改变当前选择**。
-2. Host 返回 child Session ID 后，Client 对这个副本调用 `/context-prune`，生成只读预览。弹窗显示 revision、候选数量、delivery boundary、写入 gate 和候选摘要。
-3. 仅当 revision 有效、至少存在一个 **eligible + undelivered** 候选、delivery boundary 已知且 ownership gate 未阻止写入时，确认按钮才可用。仅有 eligible 数量还不够，因为预览可能包含已经交付给模型的候选。
-4. 用户确认后，Client 只对 child Session 调用 `/context-prune apply <revision> all`，**不附加 `--force`**。Host 再次检查当前 revision 和写入权限，再由原有 pruner 执行 surface replacement。
-5. 操作结束后 Client 重新读取 child Session 预览；当前对话仍停留在 source Session，裁剪后的副本留在 Session 列表中，用户可稍后主动打开。
+## 语义与限制
 
-这是“原生分支副本 + 预览 + 二次确认”的快捷入口，不是逐条复选框编辑器；候选选择仍由 M5 planner 决定。**它会创建一个未打开的子 Session，但不会切换当前对话**；原 Session 不做修改。当前不提供 undo。
+- **当前 Session 原地操作**：不调用 `ctx.sessions.fork`、`ctx.uiWorkspace.forkSession` 或 `openSession`；不创建 child，不切换对话。
+- **选中回合包含在保留区间**：边界是该回合的 `turn/end`，不是 Assistant message 开始位置。
+- **只截断模型可见 surface**：DSH Session 日志保持 append-only，聊天 UI 的历史转录仍保留原轮次；被替换的尾部只是不再进入后续模型请求。它不是从磁盘永久删除日志，也不会回滚工具副作用、请求配置、inbox 或外部插件状态。
+- **缓存代价**：点击操作会有意移除可能已经交付过的后续上下文；下一次模型请求可能失去截断点之后的 provider prefix-cache 命中。它与普通 tool-result prune 的“只改未交付节点”规则不同。
+- **跨边界 replacement**：如果已有 compacted surface node 的来源同时落在保留区和截断区，单一 replacement 无法无损拆分；Host 拒绝操作，且不写入任何事件。
+- **外部 owner gate**：`manual.contextAuthority` 必须明确为 `dsh-surface`，且检测到 Billion Context 代理、provider rewrite 或外部工具时拒绝写入。该闸门不能通过 force 绕开。
+- **无 undo**：append-only 日志保留原始记录，但当前 surface 的后续内容不提供按钮级恢复流程。
 
-## 安全约束
+## Host 写入不变量
 
-- **分支副本隔离**：通过 `ctx.uiWorkspace.forkSession()` 创建 child；不调用 `ctx.uiWorkspace.openSession()`。所有裁剪只作用于 child，原 Session 保持不变。
-- **单一写入路径**：Client 不构造 session event、不写日志、不操作 surface；所有改变都经过 Host `/context-prune`。
-- **revision/CAS**：预览后 surface 变化会触发 conflict，必须重新预览和确认。
-- **默认 fail closed**：`manual.contextAuthority: unknown` 或外部 provider 所有权 gate 阻止时，按钮仍可打开查看，但提交按钮禁用。
-- **delivery boundary 未知**：按钮禁用提交，不以 `--force` 绕开不确定性。
-- **缓存前缀**：UI 永不添加 `--force`；已交付节点不进入普通 eligible 集合，避免主动重写已交付前缀。
-- **外部插件内容**：save-token expansion / spill marker 继续由 planner 与 pruner 的双重保护规则排除。
-- **并发运行**：Session 的 `running` 为 true 时，按钮不可触发。
+- 只接受当前 Session 中唯一匹配的 `assistant/message` ID，并要求其 turn 存在后续 `turn/end`。
+- 每个当前 surface 节点沿 `sourceEventSeqs` 递归追踪来源；必须形成“边界前缀 + 边界后缀”的连续分割。
+- 空 replacement 的 `sourceEventSeqs` 精确覆盖所有被替换的当前 surface node；不直接编辑 log、surface 数组或浏览器消息。
+- 使用 DSH 的 Session append API，让原生 surface fold 校验范围、来源引用和 system-prompt head 保护。
 
-## 构建与兼容性
+## 构建与验证
 
-包 manifest 声明 `dsh.client.platform: web`，并导出 `./client`。Client 文件按 DSH Client Module Loader 要求注册为 lazy-CJS factory；运行时只请求 DSH 提供的 React module，通过 `ctx.uiWorkspace.forkSession` 建立不导航的分支副本，再通过 Remote Commands 调用 Host 插件。
+包 manifest 声明 `dsh.client.platform: web`，并导出 `./client`。Client 文件通过 DSH Client Module Loader、公开 Slot 和 Remote Commands 接线；不依赖 `uiWorkspace`，不使用 DOM 查询、MutationObserver 或宿主私有 React 组件。
 
-Slot 与 Branch 相邻关系已在上游 `dsh-v0.2.2-rc.5` 源码核对：
-- `packages/client/ui-chat/src/client/chat/TurnTailNodeView.tsx`
-- `packages/client/ui-chat/src/client/chat/MessageIconActions.tsx`
-
-本次源码接线回归脚本验证 package loader registration、slot ID、排序、non-navigating fork、child-session Remote call、RemoteResult 解包、undelivered-candidate gate 和 no-`--force` apply path。它不代替在真实 DSH Web UI 中验证布局、点击交互、profile 权限及 provider 共装行为；这些仍需在目标 profile 进行集成验收。
+回归脚本验证 loader/slot 注册、与当前 Session 的 Remote 调用、RemoteResult 成功/失败处理、no-fork/no-navigation；Host 合约脚本验证 turn-end 边界、替换 lineage、完整 suffix 来源、跨边界拒绝及重复点击 no-op。仍需在真实 DSH Web profile 中验证按钮布局、配置权限和 provider cache 行为。
