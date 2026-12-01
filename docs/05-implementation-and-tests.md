@@ -23,11 +23,13 @@
 已落地：
 - `/context-prune`（预览 + `apply <revision> <ids|all> [--force]`）
 - `src/planner.ts`（纯规划）、`src/session-view.ts`（surface revision，折入交付边界）
-- `src/write-guard.ts`（fail-closed ownership gate）
+- `scripts/m5-prune-command-test.mts`（24 项断言）及 `src/write-guard.ts`（fail-closed ownership gate）
 - `src/client/index.js`（`conversation.chat.assistant-actions` 手动裁剪按钮）
-- 按钮先执行 Host 预览，确认时仅发送 `apply <revision> all`，不带 `--force`
 
-按钮在 DSH 已完成 Assistant 回合尾部与 Branch 操作并排出现。它是安全预览/确认快捷入口，不包含逐条复选框或 undo；写入仍由 Host M5 实现负责。
+按钮先执行 Host 预览，确认时仅发送 `apply <revision> all`，不带 `--force`。它是在已完成 Assistant 回合尾部与 Branch 并排出现的预览/确认快捷入口，不包含逐条复选框或 undo；写操作仍由 Host M5 实现负责。默认 `manual.contextAuthority: unknown` 时只允许预览；save-token expansion / marker 永不允许手动裁剪。
+
+### M6 — Memory distillation（暂缓）
+不再默认实现第二套长历史摘要/记忆后端。先复用 Billion Context 的层级 compress/decompress；仅当有明确的结构化项目状态缺口时，再以独立 adapter RFC 评估，不复制其 transcript compression。
 
 ## 单元测试
 
@@ -94,5 +96,7 @@ Fixture 只保留 seq、event type、tool name、字符/token 数、hash、surfa
 - [ ] unknown 状态 fail closed。
 - [ ] 无敏感原文审计日志。
 - [ ] 插件禁用后原生 compaction 正常。
+- [ ] 测试报告区分结构级缓存保证与 provider 实测。
+- [ ] 兼容矩阵记录真实测试过的 DSH 版本。
 
 多插件联合验收与默认 owner 见 [08-plugin-coordination.md](08-plugin-coordination.md)。

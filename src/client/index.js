@@ -87,6 +87,7 @@ window.__ModuleLoader__.load({
           setPreview(parsePreview(latest));
         } catch (reason) {
           setError(reason instanceof Error ? reason.message : String(reason));
+          setPreview(null);
         } finally { setBusy(false); }
       };
 
