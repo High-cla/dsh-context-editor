@@ -100,7 +100,11 @@ export function planPrune(session: PrunableSession, deps: PlannerDeps, config: T
     const tool = toolNames.get(callId) ?? '?'
     const protectedExternal = isSaveTokenOwnedResult(tool, blocks)
     const outcome = protectedExternal ? undefined : truncateContent(blocks, config)
-    const state: CandidateState = protectedExternal ? 'protected-external' : outcome?.kind === 'truncated' ? 'eligible' : outcome?.reason ?? 'unreadable'
+    let state: CandidateState
+    if (protectedExternal) state = 'protected-external'
+    else if (outcome === undefined) state = 'unreadable'
+    else if (outcome.kind === 'truncated') state = 'eligible'
+    else state = outcome.reason
     const tokens = deps.estimateMessage(message)
     if (state === 'eligible') {
       eligibleCount += 1
