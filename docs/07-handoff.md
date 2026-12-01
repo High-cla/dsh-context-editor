@@ -294,7 +294,9 @@ profile 实测启用清单（`package.json` `dsh.profile.bundles`）：`billion-
 ## 8. Git 状态
 
 - 第二个提交 `0ddda2f`（36 files, +3567/−4）之后，上游由 PR #2 合入 32 个提交（多插件协同审计 + M5 写入门禁），`origin/main` = `2caeb67`。
-- 本地把文档提交 rebase 到 `origin/main` 之上，无冲突；当前 `main` 领先 `origin/main` 一个文档提交，工作树干净。
+- 本地把文档提交 rebase 到 `origin/main` 之上，无冲突。
+- 2026-12-01 推送：`2caeb67..3cd1edc  main -> main`，本地 `HEAD` 与 `origin/main` 同为 `3cd1edc098e4fe49b16bbc8ecaa0a6adce4baccd`，工作树干净。
+  这次推送带上 M7 provider 读数、单 owner 守卫、外部 pointer 保护、pruner 显式 opt-in 门与 joint-acceptance 报告。
 - 本机**没有全局 git identity**：直接 `git commit` 报 `Author identity unknown`（exit 128）。沿仓库历史身份单次注入，不改任何 config：
 
 ```bash
