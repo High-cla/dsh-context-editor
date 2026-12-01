@@ -17,12 +17,12 @@
 ### M4 — Live Compact（不自研，改为集成验收）
 不实现第二套 CompactionEngine。由 Billion Context 或 dsh-live-compact 单一负责自动历史压缩；本项目实现 owner/status diagnostics、provider-vs-surface 计量区分及冲突 fail-closed。
 
-### M5 — Manual Prune UI/Command ✅ 命令形态完成（2026-12-01，见 ADR 0003）
+### M5 — Manual Prune UI/Command ✅ 命令形态 + 外部所有权闸门（见 ADR 0003 / 0004）
 实现逐条/多选/完整组/整会话候选预览、确认、revision CAS、native surface replacement、Force 风险提示和 post-commit reload。退出条件：stale preview 返回 conflict；UI 不乐观删除；模型可见 projection 与原生读取一致。
 
 已落地：`/context-prune`（预览 + `apply <revision> <ids|all> [--force]`）、`src/planner.ts`（纯规划）、
 `src/session-view.ts`（surface revision，折入交付边界）、`scripts/m5-prune-command-test.mts`（24 项断言）。
-未做：Web GUI 面板与点选交互（需要 client 插件构建），命令的 undo。
+未做：Web GUI 面板与点选交互（需要 client 插件构建），命令的 undo。写操作默认 `manual.contextAuthority: unknown` 并 fail closed；save-token expansion / marker 永不允许手动裁剪。
 
 ### M6 — Memory distillation（暂缓）
 不再默认实现第二套长历史摘要/记忆后端。先复用 Billion Context 的层级 compress/decompress；仅当有明确的结构化项目状态缺口时，再以独立 adapter RFC 评估，不复制其 transcript compression。
@@ -35,7 +35,7 @@ Delivery classifier：assistant/message 和 assistant/attempt → delivered；�
 
 Planner：活动回合/pending tool call reject；tool group 不平衡 reject；cache spine 前方 reject；checkpoint floor stop；stale revision conflict；新 user message 插入后旧 plan 失效。
 
-Replacement：surfaceOp 精确三键；start/end 必须在 surface；按 surface order 处理非单调 seq；sourceEventSeqs 覆盖所有被替换节点；不生成不合法 assistant/message replacement；重复 operationId 不产生二次裁剪。
+Replacement：surfaceOp 精确三键；start/end 必须在 surface；按 surface order 处理非单调 seq；sourceEventSeqs 覆盖所有被替换节点；不生成不合法 assistant/message replacement；重复 operationId 不产生二次裁剪。M5 还必须验证 Billion Context owner gate，且排除 save_token_expand 与 spill marker。
 
 ## 集成测试
 
