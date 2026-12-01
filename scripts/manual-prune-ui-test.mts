@@ -53,7 +53,7 @@ const ctx = {
 plugin.apply(ctx)
 assert.equal(registration?.name, 'conversation.chat.assistant-actions')
 assert.equal(registration?.id, 'context-editor-manual-prune')
-assert.equal(registration?.order, 30)
+assert.equal(registration?.order, Number.MAX_SAFE_INTEGER)
 assert.equal(typeof component, 'function')
 
 const injected = registration.inject('session-123')

@@ -2,7 +2,7 @@
 
 ## 位置与触发时机
 
-Client half 注册 DSH 的 `conversation.chat.assistant-actions` slot，动作 ID 为 `context-editor-manual-prune`，排序值为 30。DSH 0.2.2-rc.5 的 `TurnTailNodeView` 将该 slot 作为 `MessageIconActions.extraActions` 渲染，而原生 Branch 按钮紧随其后，因此插件按钮与 Branch 位于同一组操作图标中。
+Client half 注册 DSH 的 `conversation.chat.assistant-actions` slot，动作 ID 为 `context-editor-manual-prune`，排序值为 `Number.MAX_SAFE_INTEGER`，排在插件动作列表末位。DSH 0.2.2-rc.5 的 `TurnTailNodeView` 将该 slot 作为 `MessageIconActions.extraActions` 渲染，而原生 Branch 按钮紧随其后，因此插件按钮与 Branch 位于同一组操作图标中，并尽可能紧贴原生 Branch。
 
 该 slot 属于已完成 Assistant 回合的消息操作区，不是空白新会话输入框，也不是会话标题栏。只有存在持久 `messageId` 的回合尾部才会渲染此动作。
 

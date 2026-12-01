@@ -191,7 +191,7 @@ window.__ModuleLoader__.load({
       ctx.slots.inject(ACTION_SLOT, () => ctx.slots.register({
         name: ACTION_SLOT,
         id: ACTION_ID,
-        order: 30,
+        order: Number.MAX_SAFE_INTEGER,
         inject: (sessionId = '') => ({
           runPruneCommand: (line) => {
             if (typeof sessionId !== 'string' || sessionId === '') {
