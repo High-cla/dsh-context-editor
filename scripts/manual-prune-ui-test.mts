@@ -74,11 +74,10 @@ assert.equal(action.props['aria-label'], '从此回合之后截断上下文')
 assert.equal(action.props.disabled, false)
 
 await action.props.onClick()
-assert.deepEqual(calls, [[
-  'current-session',
-  '/context-prune truncate-message assistant-message-2',
-  [],
-]], 'one click submits the selected message id to the current Session')
+assert.equal(calls.length, 1)
+assert.equal(calls[0][0], 'current-session')
+assert.equal(calls[0][1], '/context-prune truncate-message assistant-message-2')
+assert.deepEqual(Array.from(calls[0][2]), [], 'the command has no positional arguments')
 assert.equal(source.includes('forkSession('), false, 'the client never creates a child Session')
 assert.equal(source.includes('openSession('), false, 'the client never navigates to another conversation')
 assert.equal(source.includes('uiWorkspace'), false, 'the client has no workspace/fork dependency')
