@@ -14,13 +14,15 @@
 - [参考项目与取舍](docs/REFERENCES.md)
 - [M0 运行时勘察报告](docs/06-runtime-recon.md)（实测证据，DSH 0.2.2-rc.5）
 - [交接说明](docs/07-handoff.md)（换会话起点）
+- [外部插件协同与能力归属](docs/08-plugin-coordination.md)
+- [ADR 0004：多插件单写入者](docs/adr/0004-plugin-coordination.md)
 - [ADR 0001：Live Compact 归属](docs/adr/0001-compaction-ownership.md)
 
 ## 核心决策
 
-1. **Admission first**：工具结果首次进入 session surface 前限幅。
+1. **Admission first**：工具结果首次进入 session surface 前只允许一个准入压缩器；已有 save-token 时由它负责。
 2. **Cache Prefix First**：已经交付给 provider 的节点不可被自动改写。
-3. **分层压缩**：首轮限幅、回合结束 live compact、用户显式裁剪、长期记忆沉淀分别处理。
+3. **协同优先**：长历史压缩交给 Billion Context 或 Live Compact；thinking 改写交给 IoT；本项目不重复实现这些引擎。
 4. **尊重 append-only**：通过 DSH 支持的 surface replacement 操作形成模型可见投影，不直接编辑底层日志。
 5. **诚实报告缓存代价**：N→1 replacement 会从首个变化 token 起影响后续 prefix cache；不能承诺任意裁剪后仍完全命中缓存。
 6. **Preview before commit**：展示目标、风险、预计 token 节省和缓存影响，再由用户确认。
