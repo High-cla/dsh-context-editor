@@ -9,7 +9,7 @@
 import type { CommandInvocation, CommandResult } from '@deepseek-ai/dsh-commands'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import { measureContent } from './surface.ts'
-import { installCutFilter, removeCutFilter } from './cut-filter.ts'
+import { cutFilterState, installCutFilter, removeCutFilter } from './cut-filter.ts'
 import type { MessageLike } from './cut-filter.ts'
 import { clearCut, readCut, saveCut } from './cut-store.ts'
 import type { CutPoint } from './cut-store.ts'
@@ -45,6 +45,20 @@ export interface CutCommandDeps {
   now?: () => Date
   /** Operation id length, in hex characters. */
   operationLength?: number
+}
+
+/** Restore the filter state that was live before a rolled-back write. */
+function restoreFilter(session: CutSurface, previous: CutPoint | undefined): void {
+  if (previous === undefined) {
+    removeCutFilter(session)
+    return
+  }
+  installCutFilter(session, { afterMessageId: previous.afterMessageId, droppedIds: previous.droppedIds })
+}
+
+/** Text of a refusal or a failed write. */
+function reasonOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
 }
 
 /** Thousands-separated integer. */
@@ -154,10 +168,26 @@ export function createCutCommand(deps: CutCommandDeps): {
       if (sessionId === undefined) return failure('this Session exposes no id; refusing so a cut point cannot leak into another Session.')
 
       if (verb === 'clear') {
-        const removedFilter = removeCutFilter(session)
-        const removedCut = clearCut(deps.cutFile(), sessionId)
-        if (!removedFilter && !removedCut) return failure('no cut point is set for this Session; nothing was changed.')
-        return { kind: 'success', text: 'cut cleared for this Session; later requests carry the full model-visible history again' }
+        // clear mutates the same two states as a cut, so it takes the same gate:
+        // changing the filter while a turn is running is exactly the race the gate exists for.
+        try {
+          return await deps.runIdleWrite(agent, async (): Promise<CommandResult> => {
+            const previous = readCut(deps.cutFile(), sessionId)
+            if (previous === undefined && cutFilterState(session) === undefined) {
+              return failure('no cut point is set for this Session; nothing was changed.')
+            }
+            removeCutFilter(session)
+            try {
+              clearCut(deps.cutFile(), sessionId)
+            } catch (error) {
+              restoreFilter(session, previous)
+              return failure('could not clear ' + deps.cutFile() + '; the live filter was restored so this Session keeps its previous state: ' + reasonOf(error))
+            }
+            return { kind: 'success', text: 'cut cleared for this Session; later requests carry the full model-visible history again' }
+          }) as CommandResult
+        } catch (error) {
+          return failure(reasonOf(error))
+        }
       }
       if (verb !== 'truncate-message' || argument === '') {
         return failure('usage: /context-prune truncate-message <assistantMessageId> | /context-prune clear')
@@ -193,14 +223,23 @@ export function createCutCommand(deps: CutCommandDeps): {
             droppedMessages: dropped.length,
             createdAt: (deps.now?.() ?? new Date()).toISOString(),
           }
+          // Memory first, disk second: the filter is what the model sees, and a cut that
+          // reached the disk without a live filter would silently stop applying. Both
+          // writes are rolled back to the previous state when the later one fails.
+          const previous = readCut(deps.cutFile(), sessionId)
           installCutFilter(session, { afterMessageId: argument, droppedIds })
           const probe = session.deriveMessages() as readonly MessageLike[]
           if (probe.length !== kept.length) {
-            removeCutFilter(session)
+            restoreFilter(session, previous)
             return failure('the request filter did not take effect ('
               + String(probe.length) + ' message(s) instead of ' + String(kept.length) + '); nothing was changed.')
           }
-          saveCut(deps.cutFile(), sessionId, cut)
+          try {
+            saveCut(deps.cutFile(), sessionId, cut)
+          } catch (error) {
+            restoreFilter(session, previous)
+            return failure('could not persist the cut point at ' + deps.cutFile() + '; the live filter was rolled back so this Session keeps its previous state: ' + reasonOf(error))
+          }
           const lines = [
             'cut point set after ' + (cut.turn === undefined ? 'the message' : 'turn ' + String(cut.turn)) + ' · boundary message ' + argument,
             'kept ' + num(kept.length) + ' model-visible message(s) · approximately ' + num(keptChars) + ' characters (~' + num(tokensFromChars(keptChars)) + ' tokens, estimated)',

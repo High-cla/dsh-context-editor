@@ -1,6 +1,6 @@
 {
   "name": "dsh-context-editor",
-  "version": "0.3.0-rc.1",
+  "version": "0.3.0-rc.2",
   "private": true,
   "type": "module",
   "description": "Cut the model-visible DSH context at a message boundary: request-side filter, the log stays untouched",
@@ -10,7 +10,8 @@
     "./client": "./src/client/index.js"
   },
   "scripts": {
-    "test": "node scripts/check-all.mts"
+    "test": "node scripts/check-all.mts",
+    "link:host": "node scripts/link-host-deps.mts"
   },
   "dsh": {
     "bundle": {
@@ -33,6 +34,7 @@
     "@deepseek-ai/cordis": "~4.1.0",
     "@deepseek-ai/dsh-commands": "0.2.2-rc.5",
     "@deepseek-ai/dsh-llm": "0.2.2-rc.5",
+    "@deepseek-ai/schemastery": "~3.18.4",
     "react": "^18.3.1 || ^19.3.1"
   },
   "peerDependenciesMeta": {

@@ -8,6 +8,8 @@ const scripts = [
   'scripts/cut-store-test.mts',
   // Command contract: record a cut, prove zero log writes, refuse clearly.
   'scripts/turn-cut-command-test.mts',
+  // Idle gate: busy, queued input, missing atomic claim, concurrent claim.
+  'scripts/turn-cut-gate-test.mts',
   // Format invariants: why the cut cannot be written into the Session log.
   'scripts/format-invariant-test.mts',
   // Real loader: bare-name import from a profile root, activation, late services.

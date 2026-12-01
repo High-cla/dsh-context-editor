@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Command contract: record an exact id set, install the filter, write nothing, refuse clearly.
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createCutCommand } from '../src/turn-cut-command.ts'
@@ -31,9 +31,9 @@ const projection = new Map<number, unknown>([
 ])
 
 let appended = 0
-function makeAgent() {
+function makeAgent(sessionId = 'session-test') {
   const session = {
-    id: 'session-test',
+    id: sessionId,
     log,
     surface: { nodes: [1, 2, 3, 6, 7] },
     eventAt(seq: number) { return log[seq] },
@@ -123,6 +123,38 @@ assert.equal(clearedAgain.kind, 'error')
 const usage = await invoke(' nope', makeAgent())
 assert.equal(usage.kind, 'error')
 assert.match(String((usage as { text: string }).text), /usage: \/context-prune/)
+
+// 9. clear is gated like the cut: a busy Session keeps its filter and its file.
+const clearAgent = makeAgent('session-clear')
+await invoke(' truncate-message assistant-1', clearAgent)
+const busyClear = createCutCommand({ ...deps, runIdleWrite: async () => { throw new Error('the Session is not idle (status: running); refusing to write.') } })
+const busyClearResult = await busyClear.handler({ agent: clearAgent, rawInput: ' clear' } as never)
+assert.equal(busyClearResult.kind, 'error')
+assert.match(String((busyClearResult as { text: string }).text), /not idle/)
+assert.equal(clearAgent.session.deriveMessages().length, 3, 'a refused clear must not touch the live filter')
+assert.notEqual(readCut(cutFile, 'session-clear'), undefined, 'a refused clear must not touch the stored cut')
+
+// 10. A failed write to the cut file rolls the live filter back.
+const rollbackAgent = makeAgent('session-rollback')
+mkdirSync(cutFile + '.tmp', { recursive: true })
+const failedWrite = await invoke(' truncate-message assistant-1', rollbackAgent)
+assert.equal(failedWrite.kind, 'error')
+assert.match(String((failedWrite as { text: string }).text), /could not persist/)
+assert.equal(cutFilterState(rollbackAgent.session), undefined, 'the filter is rolled back when the cut cannot be persisted')
+assert.equal(rollbackAgent.session.deriveMessages().length, 5)
+assert.equal(readCut(cutFile, 'session-rollback'), undefined)
+rmSync(cutFile + '.tmp', { recursive: true, force: true })
+
+// 11. A failed clear restores the live filter and leaves the stored cut in place.
+const clearFailAgent = makeAgent('session-clearfail')
+await invoke(' truncate-message assistant-1', clearFailAgent)
+mkdirSync(cutFile + '.tmp', { recursive: true })
+const clearFailed = await invoke(' clear', clearFailAgent)
+assert.equal(clearFailed.kind, 'error')
+assert.match(String((clearFailed as { text: string }).text), /could not clear/)
+assert.equal(clearFailAgent.session.deriveMessages().length, 3, 'a failed clear restores the live filter')
+assert.notEqual(readCut(cutFile, 'session-clearfail'), undefined, 'a failed clear keeps the stored cut')
+rmSync(cutFile + '.tmp', { recursive: true, force: true })
 
 rmSync(dir, { recursive: true, force: true })
 console.log('CUT COMMAND OK')

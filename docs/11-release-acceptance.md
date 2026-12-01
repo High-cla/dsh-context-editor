@@ -23,7 +23,7 @@ rc 版本与正式版分别记录：rc 环境上的通过结果不能外推到�
 
 ```bash
 cd /d/git/dsh-context-editor && node scripts/release-acceptance.mts   # 只读，PASS/FAIL/MANUAL/INFO
-cd /d/git/dsh-context-editor && node scripts/check-all.mts            # 8 套测试
+cd /d/git/dsh-context-editor && node scripts/check-all.mts            # 9 套测试
 ```
 
 `release-acceptance.mts` 检查：Node 版本、DSH 版本与 peer 一致性、profile entry、同 profile 的第三方 owner 版本、入口是否仍注册 admission、源码里是否出现 `sessions.fork` / `forkSession` / `openSession`、**源码里是否出现 `session.append(` / `surfaceOp`（日志必须保持关闭）**、必需文档、注册脚本是否存在。
@@ -38,6 +38,7 @@ cd /d/git/dsh-context-editor && node scripts/check-all.mts            # 8 套测
 5.1 **必须再问一个实质问题**（例如「kotlin 是什么语言？」）→ 要拿到真正回答。答成「收到」式复读说明请求被切掉了新消息——那是 0.3.0-rc.1 的 bug，0.3.0-rc.2 已修（id 集合而不是前缀切片）。
 6. 重启 GUI 打开同一会话 → 必须能正常加载；再发一条消息，确认 cut 仍生效（`agent/pre-step` 从 `cuts.json` 重装，`scripts/cut-store-test.mts` 与 `scripts/format-invariant-test.mts` 兜底）。
 7. bili 侧应出现「某一轮请求的消息数明显低于 surface 节点数」的现象；若出现 `pf_delta_reanchor` 循环，说明 provider 侧不接受历史收缩，应改用 `/context-prune clear` 回退。
+7.1 若该会话在 bili 侧已有折叠：点击后再发消息，日志里应只出现良性的 `covered id(s) no longer on the wire` / `fold snapshot retained, nothing reaped`；折叠摘要若以**新 id** 重新进入请求属正常（见 `docs/09`「折叠摘要不归本插件管」）。
 
 ## 4. 每次操作的审计字段
 

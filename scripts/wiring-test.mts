@@ -43,6 +43,9 @@ try {
   const commands = makeCommands()
   const { boot } = await import('file:///' + DSH_NM + '/dsh-app-boot/lib/index.js')
   const editorModule: any = await import(new URL('../src/index.ts', import.meta.url).href)
+  check(typeof editorModule.Config === 'function', 'the plugin exports a runtime Config schema (DSH validates config from it)')
+  check(typeof editorModule.Config?.simplify === 'function', 'the exported Config is a Schemastery schema (callable, with simplify)')
+  check(editorModule.Config({}).cutFile === '', 'the schema fills its defaults for an empty config')
   check(JSON.stringify(editorModule.inject) === '["commands"]', 'the plugin injects the commands service only')
   check(Array.isArray(editorModule.default?.inject), 'default export carries inject (survives unwrapExports)')
 

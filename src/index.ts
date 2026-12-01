@@ -9,6 +9,7 @@
  * Everything this plugin used to own — admission, pruner ownership, provider
  * readings, surface inspection — was removed in P1 (docs/05-implementation-and-tests.md and docs/11-release-acceptance.md).
  */
+import Schema from '@deepseek-ai/schemastery'
 import type { Context } from '@deepseek-ai/cordis'
 import { CUT_COMMAND, createCutCommand } from './turn-cut-command.ts'
 import type { CutSurface } from './turn-cut-command.ts'
@@ -16,23 +17,35 @@ import { runIdleWriteGate } from './turn-cut-gate.ts'
 import { installCutFilter, cutFilterState } from './cut-filter.ts'
 import { defaultCutFile, readCut } from './cut-store.ts'
 import { probeBillionContext } from './adapters/billion-context.ts'
-import type { ProviderPrices } from './cache/cost-model.ts'
 
 /** Cordis plugin name. */
 export const name = 'context-editor'
 /** The one host service this plugin registers with. */
 export const inject = ['commands']
 
-/** Plugin configuration. */
-export interface Config {
-  /** Cut-point file; defaults to \`$DSH_HOME/context-editor/cuts.json\`. */
-  readonly cutFile?: string
+/**
+ * Runtime schema for the plugin config.
+ *
+ * DSH validates and defaults a plugin's config from this export: the loader reads
+ * `fiber.runtime.Config` (cordis-plugin-loader/lib/index.js:748) and resolves the raw
+ * patch through it. A TypeScript interface alone leaves every field unvalidated.
+ */
+export const Config = Schema.object({
+  /** Cut-point file; defaults to `$DSH_HOME/context-editor/cuts.json`. */
+  cutFile: Schema.string().default(''),
   /** Optional cache price table (USD per million tokens) for the receipt estimate. */
-  readonly cache?: {
-    readonly prices?: ProviderPrices
-    readonly cacheTtlMs?: number
-  }
-}
+  cache: Schema.object({
+    prices: Schema.object({
+      inputPerMTok: Schema.number(),
+      cacheReadPerMTok: Schema.number(),
+      cacheWritePerMTok: Schema.number(),
+    }),
+    cacheTtlMs: Schema.number(),
+  }),
+})
+
+/** Validated plugin config, with the schema defaults applied. */
+export type Config = Schemastery.TypeT<typeof Config>
 
 /** Session id, whatever shape the host exposes it in. */
 function sessionIdOf(session: unknown): string | undefined {
@@ -66,8 +79,9 @@ function reapplyStoredCut(session: unknown, cutFile: string): void {
  * @param ctx - composed plugin context.
  * @param config - user configuration from the profile patch.
  */
-export function apply(ctx: Context, config: Config = {}): void {
-  const cutFile = config.cutFile?.trim() !== undefined && config.cutFile?.trim() !== '' ? (config.cutFile as string) : defaultCutFile()
+export function apply(ctx: Context, config: Partial<Config> = {}): void {
+  const requestedCutFile = typeof config.cutFile === 'string' ? config.cutFile.trim() : ''
+  const cutFile = requestedCutFile === '' ? defaultCutFile() : requestedCutFile
   ctx.effect(function* registerCutCommand() {
     yield ctx.commands.register(createCutCommand({
       // Status, queued input, then the atomically-claimed idle phase (src/turn-cut-gate.ts).

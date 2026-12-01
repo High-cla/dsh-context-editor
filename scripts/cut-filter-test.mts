@@ -66,4 +66,12 @@ assert.equal(cutFilterState(session), undefined)
 // 9. A Session without deriveMessages() is refused rather than patched blindly.
 assert.throws(() => installCutFilter({}, cut), /deriveMessages/)
 
+// 10. A fold summary that arrives with a fresh id cannot be attributed to the cut:
+// it is a new message, so it passes. The filter drops recorded ids, never a range.
+const folded = [...messages.slice(0, 3), { id: 'fold-summary-1', role: 'user', content: [{ type: 'text', text: 'summary of earlier turns' }] }]
+const withSummary = applyCut(folded, cut.droppedIds)
+assert.equal(withSummary.applied, false)
+assert.deepEqual(withSummary.messages.map((m) => m.id), ['system-1', 'user-1', 'assistant-1', 'fold-summary-1'])
+assert.equal(withSummary.dropped, 0)
+
 console.log('CUT FILTER OK')
