@@ -106,7 +106,7 @@ Bundle 基础形态：package.json 声明 dsh.bundle.patch；cordis.patch.yml �
 
     mode: balanced
     admission:
-      enabled: true
+      enabled: false # save-token is the owner in the audited co-install profile
       defaultThresholdChars: 8192
       headChars: 4096
       tailChars: 1024
@@ -114,11 +114,7 @@ Bundle 基础形态：package.json 声明 dsh.bundle.patch；cordis.patch.yml �
       preserveStructuredBlocks: true
     delivery:
       unknownMeansDelivered: true
-    liveCompact:
-      enabled: true
-      minSavingsTokens: 1200
-      keepRecentTurns: 3
-      neverCrossCheckpoint: true
+    compactionOwner: external # exactly one of billion-context or dsh-live-compact; no local M4 engine
     manual:
       enabled: true
       requirePreview: true
@@ -131,7 +127,7 @@ Bundle 基础形态：package.json 声明 dsh.bundle.patch；cordis.patch.yml �
       storeContent: false
       retentionDays: 90
 
-Cache-safe mode 下 allowHistoricalRewrite 必须强制 false。
+M2 仅在 save-token 缺席且用户显式选择 Context Editor 为唯一 admission writer 时设为 true。Cache-safe mode 下 allowHistoricalRewrite 必须强制 false；Billion Context active 且 range mapping 未验证时，即使 Force 也不得写。
 
 ## UI 与命令
 
