@@ -16,6 +16,7 @@ import { firstPruner } from './registry.ts'
 import { DEFAULT_CONFIG, measureContent } from './truncate.ts'
 import { recordAdmission } from './admission-stats.ts'
 import type { ToolBudget, TruncateConfig } from './truncate.ts'
+import { readProviderContext } from './provider-status.ts'
 import { manualWriteBlockReason } from './write-guard.ts'
 import type { ManualContextAuthority } from './write-guard.ts'
 import type { PrunableSession } from './session-view.ts'
@@ -38,6 +39,11 @@ export interface Config {
   }
   /** Manual pruning writes are enabled only after an explicit DSH-surface ownership attestation. */
   readonly manual?: { readonly contextAuthority?: ManualContextAuthority }
+  /** Provider-side context figures (Billion Context status endpoints). */
+  readonly provider?: {
+    readonly statusUrls?: readonly string[]
+    readonly timeoutMs?: number
+  }
 }
 
 /** Resolved truncation budget from plugin config. */
@@ -101,6 +107,9 @@ export function apply(ctx: Context, config: Config = {}): void {
   ctx.effect(function* registerPruneCommand() {
     yield ctx.commands.register(createPruneCommand({
       resolvePruner: (agent) => resolvePrunerFor(ctx, agent),
+      // Provider figures come from Billion Context when its status endpoint answers;
+      // otherwise the report says unknown instead of reusing the surface estimate.
+      resolveProvider: () => readProviderContext({ endpoints: config.provider?.statusUrls, timeoutMs: config.provider?.timeoutMs }),
       writeBlockReason: (_agent, session) => manualWriteBlockReason(
         config.manual?.contextAuthority ?? 'unknown',
         session as PrunableSession,

@@ -57,7 +57,9 @@ cd /d/git/dsh-context-editor && node scripts/link-shim.mts && node scripts/verif
 | `src/index.ts` | cordis 插件入口：`name/inject/apply`，注册 `/context-inspect`、`/context-prune` + `tools/post-execute` |
 | `src/session-view.ts` | 共享 session 视图 + `surfaceRevision`（surface 顺序 + 交付边界） |
 | `src/planner.ts` | M5 纯规划：候选表、状态分类、`resolveSelection` |
-| `src/prune-command.ts` | `/context-prune` 的解析、渲染与提交（revision CAS、`--force`） |
+| `src/prune-command.ts` | `/context-prune` 的解析、渲染与提交（revision CAS、`--force`、`provider` 子命令） |
+| `src/provider-status.ts` | M7 provider 侧上下文读数：探测 `/__bili/status`，取不到即 `unknown`（绝不回落到本地值） |
+| `src/write-guard.ts` | M5 的 fail-closed 所有权闸门（`ManualContextAuthority` + Billion Context 正证据检测） |
 | `cordis.patch.yml` | bundle patch（`insert` 一条 `context-editor`，含 admission 配置） |
 | `scripts/check-all.mts` | 一键跑全部检查 |
 | `scripts/m1-smoke.mts` | M1 只读证据（log length 前后一致） |
@@ -65,6 +67,8 @@ cd /d/git/dsh-context-editor && node scripts/link-shim.mts && node scripts/verif
 | `scripts/m3-replace-probe.mts` | surface replacement 语义证据（M3/M5 契约） |
 | `scripts/m3-pruner-test.mts` | M3 行为证据：交付节点不动、未交付节点换序、影子计价、幂等、unknown 关闸 |
 | `scripts/m5-prune-command-test.mts` | M5 证据：规划/选择/revision CAS/force/refused/命令层错误分支 |
+| `scripts/m6-outline-test.mts` | M6 证据：ast-grep 大纲、语言简写、`baseDir`/session cwd 解析 |
+| `scripts/m7-provider-status-test.mts` | M7 证据：端点发现顺序、payload 字段收集、404/抛错/无字段 → `unknown` |
 | `scripts/wiring-test.mts` | M2 wiring 装载证据：`boot()` 按裸名 import 本包并注册 `/context-inspect`；第三场景验证薄壳按内置包名命中 |
 | `packages/pruner-shim/` | 薄壳包：以内置包名对外提供 pruner（一行 re-export 到 `src/pruner.ts`） |
 | `scripts/link-shim.mts` | 建立/修复 profile 的 node_modules junction（幂等，`pnpm install` 后重跑） |
@@ -74,6 +78,8 @@ cd /d/git/dsh-context-editor && node scripts/link-shim.mts && node scripts/verif
 | `docs/adr/0001-compaction-ownership.md` | M4 与 `dsh-live-compact` 的归属裁决 |
 | `docs/adr/0002-m3-pruner-replacement.md` | M3「替换而非包裹」的决策与守卫语义 |
 | `docs/adr/0003-m5-command-form.md` | M5 先命令后面板、revision 语义、force 语义 |
+| `docs/adr/0004-plugin-coordination.md` | 多插件单写入者：能力归属与 stand-down 规则 |
+| `docs/08-plugin-coordination.md` | 与 four 个外部插件的能力边界与联合验收清单 |
 
 ## 4. 已锁定硬约束（写代码前必看）
 

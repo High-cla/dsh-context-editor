@@ -34,6 +34,7 @@
 - DSH 本地 transcript 可能仍保留未折叠历史；本地 `session.surface` 的 token 估算不能冒充下一次 provider request 的真实输入量。
 - 开启 Billion Context 时，Context Inspector 必须分开显示 `DSH surface estimate` 与 `provider effective context`。后者优先读取 Billion Context 的 `/acp` 或 `GET /__bili/plugin/status`（并标注 `contextTokensSource`）；无法读取时显示 unknown，不用本地值填补。
 - Billion Context 管理的 folded range、compress/decompress 工具及其 marker 对本项目是只读边界。本项目的 surface replacement 不能假定会同步修改 Billion 的 provider-side session。
+- **已实现（2026-12-01，M7）：** `/context-prune provider` 打印 provider 侧读数，preview 头部固定多一行 `provider: …`，与 `surface: …` 分开。端点发现顺序：插件配置 `provider.statusUrls` → `BILLION_CONTEXT_STATUS_URL` → `BILLION_CONTEXT_PROXY` + `/__bili/status` → 默认 `127.0.0.1:8787` / `:8788`。任一环节失败、非 200、JSON 不可读、或 200 但没有数值字段，都判 `unknown` 并列出探测过的端点；**没有可靠数据时绝不回落到本地 surface 估算**（`src/provider-status.ts`，`scripts/m7-provider-status-test.mts`）。本机实测：两个端点分别 `fetch failed` / `HTTP 404` → `provider: unknown`。
 - **Billion Context active 时，当前 M5 `--force` 不可作为绕过保护的通用开关。** 未具备 provider range ↔ DSH surface 的可验证映射前，手动写入必须拒绝。该规则现在在 `src/write-guard.ts` / `src/prune-command.ts` 中以 fail-closed guard 实施。
 
 本项目不实现 M4 自己的层级摘要、解压工具、代理或模型决策提示。

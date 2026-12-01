@@ -16,6 +16,8 @@ import type { PruneResult, PrunerService } from './pruner.ts'
 import { formatAdmissionStats } from './admission-stats.ts'
 import { formatOutline, runOutline } from './outline.ts'
 import { sessionCwd } from './session-view.ts'
+import { formatProviderLine, formatProviderReading } from './provider-status.ts'
+import type { ProviderContextReading } from './provider-status.ts'
 
 /** Command name, kept stable for docs and tests. */
 export const PRUNE_COMMAND = 'context-prune'
@@ -26,11 +28,31 @@ export interface PruneCommandDeps {
   resolvePruner(agent: unknown): PrunerService | undefined
   /** Fail-closed policy for external provider-owned context. */
   writeBlockReason?(agent: unknown, session: unknown): string | undefined
+  /** Provider-side context figures (Billion Context); absent means the report says unknown. */
+  resolveProvider?(): Promise<ProviderContextReading>
 }
 
 /** Thousands-separated integer for report text. */
 function num(value: number): string {
   return value.toLocaleString('en-US')
+}
+
+/**
+ * Read provider-side figures, tolerating a missing or failing probe.
+ * A crash must degrade to `unknown`: inventing a figure would justify writes the
+ * process cannot verify.
+ * @param deps - command dependencies.
+ */
+async function readProvider(deps: PruneCommandDeps): Promise<ProviderContextReading> {
+  if (deps.resolveProvider === undefined) {
+    return { kind: 'unknown', reason: 'no provider probe is wired in this build', tried: [] }
+  }
+  try {
+    return await deps.resolveProvider()
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    return { kind: 'unknown', reason: 'provider probe failed — ' + message, tried: [] }
+  }
 }
 
 /**
@@ -42,11 +64,17 @@ function num(value: number): string {
  * @param plan - plan to render.
  * @param options - `verbose` lists every candidate instead of only the eligible ones.
  */
-export function formatPlan(plan: PrunePlan, options: { verbose?: boolean; writeBlockReason?: string } = {}): string {
+export function formatPlan(
+  plan: PrunePlan,
+  options: { verbose?: boolean; writeBlockReason?: string; providerLine?: string } = {},
+): string {
   const lines: string[] = []
   const delivered = plan.candidates.filter((candidate) => candidate.delivered).length
   const withinBudget = plan.candidates.filter((candidate) => candidate.state === 'within-budget').length
   lines.push(`surface: ${plan.candidates.length} tool result(s) · ${num(plan.surfaceChars)} chars · revision ${plan.revision}`)
+  // The provider estimate is a different number from the surface estimate; showing
+  // only one of them is what makes a folded history look untouched.
+  if (options.providerLine !== undefined) lines.push(options.providerLine)
   lines.push(
     plan.boundaryUnknown
       ? 'boundary: unknown — delivered/undelivered cannot be derived (a pass fails closed unless --force)'
@@ -125,7 +153,7 @@ export function createPruneCommand(deps: PruneCommandDeps): {
   return {
     name: PRUNE_COMMAND,
     description: 'Preview and commit a guarded prune of tool results (M5)',
-    input: { hint: '[preview [--all]] | admission | outline <path> [--lang ts] [--limit N] | apply <revision> [ids|all] [--force]' },
+    input: { hint: '[preview [--all]] | admission | provider | outline <path> [--lang ts] [--limit N] | apply <revision> [ids|all] [--force]' },
     handler(invocation: CommandInvocation): CommandResult | Promise<CommandResult> {
       const agent = (invocation as unknown as { agent?: unknown }).agent
       const session = (agent as { session?: unknown } | null | undefined)?.session
@@ -138,6 +166,10 @@ export function createPruneCommand(deps: PruneCommandDeps): {
       // Diagnostics must work even when the pruner is missing — that is exactly
       // the case where it helps most.
       if (verb === 'admission') return { kind: 'success', text: formatAdmissionStats() }
+      // Provider figures are read from Billion Context, never inferred from this process.
+      if (verb === 'provider') {
+        return readProvider(deps).then((reading) => ({ kind: 'success' as const, text: formatProviderReading(reading) }))
+      }
       // Structural outline: reads a big file as a symbol list instead. Needs no
       // pruner, so it answers in the same scope problems the other verbs report.
       if (verb === 'outline') {
@@ -162,6 +194,12 @@ export function createPruneCommand(deps: PruneCommandDeps): {
         )
       }
 
+      // Answer a bad verb with the usage line: resolving the pruner first would
+      // report a wiring problem for what is only a typo.
+      if (verb !== 'preview' && verb !== 'list' && verb !== 'apply') {
+        return { kind: 'error', text: `context-prune: unknown subcommand "${verb}" (use preview, admission, provider, outline <path>, or apply <revision> [ids|all] [--force]).` }
+      }
+
       const pruner = deps.resolvePruner(agent)
       if (pruner === undefined) {
         return {
@@ -174,10 +212,10 @@ export function createPruneCommand(deps: PruneCommandDeps): {
       if (verb === 'preview' || verb === 'list') {
         const verbose = words.includes('--all') || words.includes('--verbose')
         const writeBlockReason = deps.writeBlockReason?.(agent, session)
-        return { kind: 'success', text: formatPlan(plan, { verbose, writeBlockReason }) }
-      }
-      if (verb !== 'apply') {
-        return { kind: 'error', text: `context-prune: unknown subcommand "${verb}" (use preview, admission, outline <path>, or apply <revision> [ids|all] [--force]).` }
+        return readProvider(deps).then((reading) => ({
+          kind: 'success' as const,
+          text: formatPlan(plan, { verbose, writeBlockReason, providerLine: formatProviderLine(reading) }),
+        }))
       }
 
       const force = words.includes('--force')

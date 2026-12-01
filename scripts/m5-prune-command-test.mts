@@ -151,23 +151,23 @@ const g = makeSession()
 g.logEvent(1, 'assistant/message')
 g.toolResult(2, 20000, 'call-g')
 const command = createPruneCommand({ resolvePruner: () => pruner })
-const invoke = (rawInput) => command.handler({ agent: { session: g.session }, rawInput })
-const preview = invoke('')
+const invoke = async (rawInput) => await command.handler({ agent: { session: g.session }, rawInput })
+const preview = await invoke('')
 check(preview.kind === 'success' && preview.text.includes('revision'), 'preview succeeds and prints a revision')
 check(preview.text.includes('apply: /context-prune apply'), 'preview prints the apply hint')
 const revision = /revision ([0-9a-f]{12})/.exec(preview.text)[1]
-const appliedText = invoke('apply ' + revision + ' 1')
+const appliedText = await invoke('apply ' + revision + ' 1')
 check(appliedText.kind === 'success' && appliedText.text.includes('applied 1 replacement'), 'apply commits through the command')
-const staleText = invoke('apply 000000000000 1')
+const staleText = await invoke('apply 000000000000 1')
 check(staleText.kind === 'success' && staleText.text.includes('conflict'), 'stale apply reports a conflict through the command')
-check(invoke('apply').kind === 'error', 'apply without a revision is an error')
-check(invoke('frobnicate').kind === 'error', 'unknown subcommand is an error')
+check((await invoke('apply')).kind === 'error', 'apply without a revision is an error')
+check((await invoke('frobnicate')).kind === 'error', 'unknown subcommand is an error')
 check(createPruneCommand({ resolvePruner: () => undefined }).handler({ agent: { session: g.session }, rawInput: '' }).kind === 'error', 'missing pruner is an error')
 check(createPruneCommand({ resolvePruner: () => pruner }).handler({ agent: {}, rawInput: '' }).kind === 'error', 'agent without a session is an error')
 check(formatPlan(plan).includes('candidates: 3'), 'preview prints a candidate summary line')
 check(formatPlan(plan).includes('more node(s) hidden'), 'preview hides non-actionable rows by default')
 check(formatPlan(plan, { verbose: true }).includes('delivered (cache risk)'), 'verbose preview flags delivered nodes as a cache risk')
-const allPreview = createPruneCommand({ resolvePruner: () => pruner }).handler({ agent: { session: a.session }, rawInput: '--all' })
+const allPreview = await createPruneCommand({ resolvePruner: () => pruner }).handler({ agent: { session: a.session }, rawInput: '--all' })
 check(allPreview.text.includes('delivered (cache risk)'), '--all reaches the verbose preview')
 
 // --- scenario H: the registry reaches a pruner that no scope lookup can see ----------
@@ -188,10 +188,10 @@ const blockedCommand = createPruneCommand({
   resolvePruner: () => pruner,
   writeBlockReason: () => 'Billion Context owns provider-side history.',
 })
-const blockedPreview = blockedCommand.handler({ agent: { session: owned.session }, rawInput: '' })
+const blockedPreview = await blockedCommand.handler({ agent: { session: owned.session }, rawInput: '' })
 check(blockedPreview.text.includes('write gate: blocked'), 'preview explains the external-owner write gate')
 const ownedBefore = owned.session.log.length
-const blockedApply = blockedCommand.handler({ agent: { session: owned.session }, rawInput: 'apply ' + ownedPlan.revision + ' all --force' })
+const blockedApply = await blockedCommand.handler({ agent: { session: owned.session }, rawInput: 'apply ' + ownedPlan.revision + ' all --force' })
 check(blockedApply.kind === 'error' && blockedApply.text.includes('--force cannot override'),
   'Billion Context ownership blocks apply even with --force')
 check(owned.session.log.length === ownedBefore, 'blocked external-owner apply writes no events')

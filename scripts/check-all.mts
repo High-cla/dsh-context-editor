@@ -8,6 +8,7 @@ const scripts = [
   'scripts/m3-pruner-test.mts',
   'scripts/m5-prune-command-test.mts',
   'scripts/m6-outline-test.mts',
+  'scripts/m7-provider-status-test.mts',
   'scripts/wiring-test.mts',
 ]
 
