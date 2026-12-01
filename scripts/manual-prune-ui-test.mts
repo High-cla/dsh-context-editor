@@ -7,10 +7,11 @@ let registration
 let component
 let loaderEntry
 
+const stateWrites = []
 const React = {
   Fragment: Symbol.for('react.fragment'),
   createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
-  useState: (initial) => [initial, () => {}],
+  useState: (initial) => [initial, (next) => stateWrites.push(typeof next === 'function' ? next(initial) : next)],
   useId: () => 'manual-prune-title-test',
 }
 const window = { __ModuleLoader__: { load(entry) { loaderEntry = entry } } }
@@ -96,5 +97,18 @@ assert.ok(source.includes("envelope.ok === true ? envelope.value : envelope"), '
 assert.ok(source.includes('envelope.ok === false'), 'RemoteResult error envelope is handled explicitly')
 assert.ok(!source.includes("'/context-prune apply ' + preview.revision + ' all --force"))
 assert.ok(!source.includes('openSession('), 'the client bundle must never navigate to the fork')
+
+// Exercise the RemoteResult error branch as well as the successful envelope above.
+const failedAction = component({
+  sessionId: 'source-session-error',
+  useSession: () => false,
+  forkWithoutOpening: async (_sessionId, onCreated) => {
+    onCreated?.('child-error-session')
+    return 'child-error-session'
+  },
+  runPruneCommand: async () => ({ ok: false, error: { message: 'remote denied' } }),
+})
+await failedAction.props.onClick()
+assert.ok(stateWrites.includes('remote denied'), 'RemoteResult { ok: false } is surfaced to the UI')
 
 console.log('MANUAL PRUNE NON-NAVIGATING FORK WIRING OK')
