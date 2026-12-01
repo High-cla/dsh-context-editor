@@ -109,4 +109,26 @@ assert.ok(stateWrites.includes('remote denied') || stateWrites.some((value) =>
   value && value.kind === 'error' && value.text === 'remote denied',
 ), 'RemoteResult { ok: false } is surfaced to the UI')
 
+// A synchronous ref lock prevents a second click before React commits disabled state.
+let releaseCommand
+let lockedCalls = 0
+const lockedAction = component({
+  sessionId: 'current-session',
+  messageId: 'assistant-message-2',
+  useSession: () => false,
+  runPruneCommand: () => {
+    lockedCalls += 1
+    return new Promise((resolve) => { releaseCommand = resolve })
+  },
+})
+const firstClick = lockedAction.props.onClick()
+const secondClick = lockedAction.props.onClick()
+await secondClick
+assert.equal(lockedCalls, 1, 'a fast double click dispatches only one truncate command')
+releaseCommand({
+  ok: true,
+  value: { commandId: 'command-2', result: { kind: 'success', text: 'truncated' } },
+})
+await firstClick
+
 console.log('MANUAL IN-PLACE TURN TRUNCATION UI WIRING OK')
