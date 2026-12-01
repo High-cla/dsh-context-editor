@@ -256,12 +256,16 @@ WIRING OK
 
 ## 7. Git 状态
 
-工作树有未提交新增文件（`src/`、`scripts/`、`packages/pruner-shim/`、`cordis.patch.yml`、`package.json`、`docs/`）。
-未提交原因：提交属于用户侧决定。
+- 首次提交：`0ddda2f feat: guarded context editor plugin (inspect, admission, prune, outline)`（36 files, +3567/−4），工作树干净。
+- 已推送远端：`origin` = `https://github.com/High-cla/dsh-context-editor.git`，`main` 与 `origin/main` 同指 `0ddda2f`。
+- 本机**没有全局 git identity**：直接 `git commit` 报 `Author identity unknown`（exit 128）。沿仓库历史身份单次注入，不改任何 config：
 
 ```bash
-cd /d/git/dsh-context-editor && git add -A && git commit -m "M0 recon + M1 inspector + M2 admission guard (DSH 0.2.2-rc.5)"
+cd /d/git/dsh-context-editor && git -c user.name='High-cla' \
+  -c user.email='114676697+High-cla@users.noreply.github.com' commit -q -m "..."
 ```
+
+- 推送凭据来自本仓库 `credential.helper=manager`；非交互推送用 `GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never git push origin main`。
 
 ## 8. M2 修订（2026-12-01）：去重复优先于截断
 
@@ -277,3 +281,23 @@ cd /d/git/dsh-context-editor && git add -A && git commit -m "M0 recon + M1 inspe
 9. 折叠优先于截断：任何"直接切中间"的实现都必须排在折叠之后。
 10. `outline` 只在命令层起子进程；`tools/post-execute` 钩子必须保持纯函数、无 IO、毫秒级返回。
 11. 相对路径按 **session cwd**（`session.header.cwd` → `sessionCwd`，`src/session-view.ts`）解析，不用 `process.cwd()`（实测是 `C:\Users\11`）；`runOutline({ baseDir })` 缺省才退回 `process.cwd()`。
+
+## 9. 协作约定与开发规范（2026-12-01 起）
+
+**写入分工**
+
+1. **本地提交**：agent 自行决定并直接 commit，不再逐次确认；提交前必须跑 `node scripts/check-all.mts` 得到 `ALL CHECKS PASS`，提交后回读 `git show --stat`。
+2. **推送远端**：只有用户明确说 push 才执行；默认不动 `origin`。
+
+**工具优先级（cli-first-decision 3.12，按 dsh-ops → FastCtx → CLI 递进）**
+
+3. 本地文件与 shell 一律先走 dsh-ops：`ops_glob` / `ops_grep` / `ops_read_files` / `ops_inspect_local_file` / `ops_edit_file`（CAS 用 `ops_stat` 取 revision）/ `bash`。仅当当前会话**没有发布**该能力时才降级到 FastCtx，再才 CLI；**权限 / 审批 / 沙箱拒绝不是降级理由**。
+4. 结构匹配用 `ast-grep`（不用正则冒充 AST）；符号 / 调用链 / 影响面用 codebase-memory；JSON/YAML 用 jq/yq。
+5. PTC 编排：每段 `run_code` 第一行写 `// plan: <操作>; <操作>`；`ops_load_sdk` 与新 API 的使用必须分属两个 model step；返回值必须是无损 JSON，中间结果在程序内裁剪后再带出。
+6. 无依赖调用同轮并行；有依赖按 DAG 分层；同一文件的写入必须串行。
+
+**验证门禁**
+
+7. 有可观察行为变更（新功能 / bugfix / 行为重构）先写测试看 RED，再最小实现 GREEN，最后跑回归（本仓库回归 = `scripts/check-all.mts` 7 套）。无法写自动化测试时必须在汇报里说明原因与替代验证。
+8. 工具返回成功 ≠ 业务成功：结论必须带退出码 / 回读 / 测试输出。
+9. 只改任务范围内的代码；不顺手清理既有死代码、格式或无关文档。
