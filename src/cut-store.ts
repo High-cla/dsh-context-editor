@@ -1,10 +1,10 @@
 /**
  * Durable cut points, one per Session.
  *
- * A cut point is a message id plus what the user saw when they clicked. It is the
- * only state this plugin owns: the Session log is never written, because the V4
- * format has no legal place for a silent surface removal at idle time
- * (docs/09-manual-prune-button.md §为什么日志不参与).
+ * A cut point is the boundary the user clicked plus the exact message ids that
+ * request-side filter must drop. It is the only state this plugin owns: the Session
+ * log is never written, because the V4 format has no legal place for a silent
+ * surface removal at idle time (docs/09-manual-prune-button.md §为什么日志不参与).
  */
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -12,8 +12,10 @@ import { dirname, join } from 'node:path'
 
 /** One recorded cut. */
 export interface CutPoint {
-  /** The model-visible message the cut keeps last; every later message is dropped. */
+  /** The model-visible message the user clicked; kept for reporting. */
   readonly afterMessageId: string
+  /** Ids removed from every later request of this Session. */
+  readonly droppedIds: readonly string[]
   /** Turn that message belongs to, when the log still resolves it. */
   readonly turn?: number
   /** Model-visible messages kept and dropped when the cut was recorded. */
@@ -35,6 +37,22 @@ export function defaultCutFile(env: NodeJS.ProcessEnv = process.env): string {
   return join(home !== undefined && home !== '' ? home : join(homedir(), '.dsh'), 'context-editor', 'cuts.json')
 }
 
+/** Coerce one stored entry, dropping anything unusable. */
+function parseCut(value: unknown): CutPoint | undefined {
+  const point = value as Partial<CutPoint> | undefined
+  if (point === undefined || typeof point !== 'object' || point === null) return undefined
+  if (typeof point.afterMessageId !== 'string' || point.afterMessageId === '') return undefined
+  const droppedIds = Array.isArray(point.droppedIds) ? point.droppedIds.filter((id): id is string => typeof id === 'string' && id !== '') : []
+  return {
+    afterMessageId: point.afterMessageId,
+    droppedIds,
+    ...(typeof point.turn === 'number' ? { turn: point.turn } : {}),
+    keptMessages: typeof point.keptMessages === 'number' ? point.keptMessages : 0,
+    droppedMessages: typeof point.droppedMessages === 'number' ? point.droppedMessages : droppedIds.length,
+    createdAt: typeof point.createdAt === 'string' ? point.createdAt : '',
+  }
+}
+
 /**
  * Read the cut file, tolerating an absent or damaged file.
  * @param file - absolute path.
@@ -47,15 +65,8 @@ export function readCuts(file: string): CutFile {
     if (cuts === null || typeof cuts !== 'object' || Array.isArray(cuts)) return { version: 1, cuts: {} }
     const clean: Record<string, CutPoint> = {}
     for (const [sessionId, cut] of Object.entries(cuts)) {
-      const point = cut as Partial<CutPoint> | undefined
-      if (point === undefined || typeof point.afterMessageId !== 'string' || point.afterMessageId === '') continue
-      clean[sessionId] = {
-        afterMessageId: point.afterMessageId,
-        ...(typeof point.turn === 'number' ? { turn: point.turn } : {}),
-        keptMessages: typeof point.keptMessages === 'number' ? point.keptMessages : 0,
-        droppedMessages: typeof point.droppedMessages === 'number' ? point.droppedMessages : 0,
-        createdAt: typeof point.createdAt === 'string' ? point.createdAt : '',
-      }
+      const point = parseCut(cut)
+      if (point !== undefined) clean[sessionId] = point
     }
     return { version: 1, cuts: clean }
   } catch {

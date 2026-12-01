@@ -21,6 +21,7 @@ Client half 注册 DSH 的 `conversation.chat.assistant-actions` slot，动作 I
 
 - **当前 Session 原地生效**：不调用 `ctx.sessions.fork`、`ctx.uiWorkspace.forkSession` 或 `openSession`；不创建 child，不切换对话。
 - **选中消息包含在保留区间**：边界是那条消息本身，不是它的下一轮。
+- **移除的是点击当时的消息，不是"之后所有内容"**：cut point 记的是那一刻边界之后的 **id 集合**。点击之后你发的任何消息都不在集合里，永远进请求。早期版本按边界 id 切片，把新消息一起切掉，模型只会复读自己上一句（0.3.0-rc.1 事故，0.3.0-rc.2 修正，回归见 `scripts/cut-filter-test.mts`）。
 - **只裁剪请求**：DSH 的 append-only 日志、GUI 转录、工具副作用、请求配置、inbox 与外部插件状态都不受影响；重载、fork、compaction 不受威胁。
 - **GUI 文字不会消失（设计如此）**：转录由 append-only 日志派生，`dsh-session-persistence-jsonl/README.md:167` 明写没有任何删除会话文件的 API；也没有 rewind/undo。唯一能让文字真正消失的机制是 DSH 原生 fork（`SessionStore.fork`，即每条消息上的 Branch 按钮）。验收方式是「模型看不到」而不是「界面上消失」；验证技巧：点完后问「我上一条消息是什么」，模型会答出保留前缀里的最后一条。
 - **缓存代价**：被丢弃的消息不再进入请求，但它们可能已经在 provider 侧缓存过；截断点之后的前缀缓存命中会失效。回执按 `cache.prices` 估算，没配价格表就写 `not priced`。

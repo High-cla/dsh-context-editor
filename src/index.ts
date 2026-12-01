@@ -55,7 +55,7 @@ function reapplyStoredCut(session: unknown, cutFile: string): void {
   const cut = readCut(cutFile, sessionId)
   if (cut === undefined) return
   try {
-    installCutFilter(session, cut.afterMessageId)
+    installCutFilter(session, { afterMessageId: cut.afterMessageId, droppedIds: cut.droppedIds })
   } catch {
     // A Session without deriveMessages() cannot carry the filter; the click path reports it.
   }

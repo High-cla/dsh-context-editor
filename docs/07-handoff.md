@@ -10,6 +10,7 @@
 | 项 | 状态 | 产物 |
 |---|---|---|
 | 主功能（尾部裁剪） | ✅ **2026-12-01 22:5x 机制改道：请求侧过滤** | `src/cut-filter.ts`、`src/cut-store.ts`、`src/client/index.js` |
+| 语义修正（0.3.0-rc.2） | ✅ cut = 点击当时的 **id 集合**，不是前缀切片（rc.1 把之后新发的消息也切掉，模型只复读） | `src/cut-filter.ts` `applyCut`、回归在 `scripts/cut-filter-test.mts` §2/§7 |
 | Host 命令 `/context-prune truncate-message` / `clear` | ✅ | `src/turn-cut-command.ts` |
 | 原子 idle gate | ✅ | `src/turn-cut-gate.ts` |
 | 最小 surface 抽象 | ✅ 只余 `measureContent` | `src/surface.ts` |

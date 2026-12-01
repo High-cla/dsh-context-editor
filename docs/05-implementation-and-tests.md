@@ -22,8 +22,9 @@ src/
 
 ## 2. 请求契约（`src/cut-filter.ts` + `src/turn-cut-command.ts`）
 
-1. 边界 = 用户点击的那条模型可见消息（`assistant/message`）的 id；该消息保留，其后全部丢弃。
-2. `applyCut(messages, afterMessageId)` 纯函数，返回 `{ messages, applied, reason?, kept, dropped }`；`reason` 只会是 `absent`（边界消息已不在，例如被 compaction 折叠）或 `already`（它本来就是最后一条）。
+1. 边界 = 用户点击的那条模型可见消息（`assistant/message`）的 id；该消息保留。**记录的是一份精确 id 集合**（点击时边界之后的那几条消息），不是"前缀切片"。
+2. `applyCut(messages, droppedIds)` 纯函数，返回 `{ messages, applied, reason?, kept, dropped }`；`reason` 只会是 `nothing`（集合为空）或 `stale`（集合里的 id 已不在线上，例如被 compaction 折叠）。
+   **为什么是 id 集合而不是切片（0.3.0-rc.1 的真实事故）**：按边界 id 切片会把"点击之后用户新发的消息"一起切掉，模型于是只看到自己上一句、答出「收到」这类复读。集合只移除点击当时存在的那几条，之后的新消息永远通过；回归在 `scripts/cut-filter-test.mts` 第 2/7 节与 `scripts/turn-cut-command-test.mts` 第 3 节。
 3. 过滤器只包一层 `Session.deriveMessages()`——DSH 里它唯一的调用点是请求构建（`dsh-agent-loop/lib/index.js:1091`），所以影响面精确等于"provider 请求内容"。
 4. 安装后立刻回读一次 `deriveMessages()` 校验长度；不符即 `removeCutFilter` 并报错，**不写 cut point**。
 5. **不写日志**：命令路径没有任何 `session.append`；测试里 `append` 直接抛错来证明这一点，`scripts/release-acceptance.mts` 另外静态断言源码不含 `session.append(` / `surfaceOp`。

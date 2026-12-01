@@ -35,6 +35,7 @@ cd /d/git/dsh-context-editor && node scripts/check-all.mts            # 9 套测
 3. 点剪刀 → 回执必须同时出现：`cut point set after turn N · boundary message <id>`、`the stored log is untouched`、`cut point: …cuts.json`、`cache:` 行、`billion-context:` 行、`operation <16 hex>`。
 4. 会话 id 不变、无子会话、无导航跳转（`~/.dsh/sessions/--<cwd>--/` 下不出现新目录），**日志行数不增加**（`zstd -dc <log> | wc -l` 前后一致，点剪刀本身不产生事件）。
 5. 问「我上一条消息是什么」→ 模型只能答出保留前缀的最后一条（GUI 文字仍在，这是设计，见 `docs/09`）。
+5.1 **必须再问一个实质问题**（例如「kotlin 是什么语言？」）→ 要拿到真正回答。答成「收到」式复读说明请求被切掉了新消息——那是 0.3.0-rc.1 的 bug，0.3.0-rc.2 已修（id 集合而不是前缀切片）。
 6. 重启 GUI 打开同一会话 → 必须能正常加载；再发一条消息，确认 cut 仍生效（`agent/pre-step` 从 `cuts.json` 重装，`scripts/cut-store-test.mts` 与 `scripts/format-invariant-test.mts` 兜底）。
 7. bili 侧应出现「某一轮请求的消息数明显低于 surface 节点数」的现象；若出现 `pf_delta_reanchor` 循环，说明 provider 侧不接受历史收缩，应改用 `/context-prune clear` 回退。
 

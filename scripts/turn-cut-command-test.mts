@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Command contract: record a cut, install the filter, write nothing, refuse clearly.
+// Command contract: record an exact id set, install the filter, write nothing, refuse clearly.
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -55,13 +55,14 @@ const deps = {
 const command = createCutCommand(deps)
 const invoke = (rawInput: string, agent: unknown) => command.handler({ agent, rawInput } as never)
 
-// 1. A cut keeps the boundary message and drops the rest of the requests.
+// 1. A cut records the exact ids it drops.
 const agent = makeAgent()
 const ok = await invoke(' truncate-message assistant-1', agent)
 assert.equal(ok.kind, 'success')
 const text = ok.kind === 'success' ? String(ok.text) : ''
 assert.match(text, /cut point set after turn 1 · boundary message assistant-1/)
 assert.match(text, /dropped 2 message\(s\) after it/)
+assert.match(text, /anything you send afterwards is never dropped/)
 assert.match(text, /the stored log is untouched/)
 assert.match(text, /the GUI transcript keeps every message/)
 assert.match(text, /cut point: .*cuts\.json \(this Session only/)
@@ -71,30 +72,38 @@ assert.match(text, /operation [0-9a-f]{16}/)
 assert.doesNotMatch(text, /later answer/)
 assert.equal(appended, 0, 'the command must not append to the Session log')
 
-// 2. The filter is live on the Session and the cut is persisted.
-assert.equal((agent.session.deriveMessages() as readonly unknown[]).length, 3)
-assert.equal(cutFilterState(agent.session)?.afterMessageId, 'assistant-1')
+// 2. The filter is live on the Session and the cut is persisted with its id set.
+assert.deepEqual((agent.session.deriveMessages() as { id: string }[]).map((m) => m.id), ['system-1', 'user-1', 'assistant-1'])
+const live = cutFilterState(agent.session)
+assert.equal(live?.afterMessageId, 'assistant-1')
+assert.deepEqual(live?.droppedIds, ['user-2', 'assistant-2'])
 const stored = readCut(cutFile, 'session-test')
 assert.equal(stored?.afterMessageId, 'assistant-1')
+assert.deepEqual(stored?.droppedIds, ['user-2', 'assistant-2'])
 assert.equal(stored?.droppedMessages, 2)
 assert.equal(stored?.keptMessages, 3)
 assert.equal(stored?.createdAt, '2026-12-01T12:00:00.000Z')
 assert.equal(stored?.turn, 1)
 
-// 3. Unknown message id: refused, nothing recorded.
+// 3. THE REGRESSION: a message the user sends after the cut reaches the model.
+projection.set(9, { id: 'user-3', role: 'user', content: [{ type: 'text', text: 'kotlin 是什么语言？' }] })
+assert.deepEqual((agent.session.deriveMessages() as { id: string }[]).map((m) => m.id), ['system-1', 'user-1', 'assistant-1', 'user-3'])
+projection.delete(9)
+
+// 4. Unknown message id: refused, nothing recorded.
 const unknownAgent = makeAgent()
 const unknown = await invoke(' truncate-message nope', unknownAgent)
 assert.equal(unknown.kind, 'error')
 assert.match(String((unknown as { text: string }).text), /no model-visible message with id nope/)
 assert.equal(cutFilterState(unknownAgent.session), undefined)
 
-// 4. The last message cannot be a boundary.
+// 5. The last message cannot be a boundary.
 const lastAgent = makeAgent()
 const last = await invoke(' truncate-message assistant-2', lastAgent)
 assert.equal(last.kind, 'error')
 assert.match(String((last as { text: string }).text), /already the last model-visible message/)
 
-// 5. A busy Session is refused by the gate before anything is touched.
+// 6. A busy Session is refused by the gate before anything is touched.
 const busy = makeAgent()
 const busyCommand = createCutCommand({ ...deps, runIdleWrite: async () => { throw new Error('the Session is not idle (status: running); refusing to write.') } })
 const busyResult = await busyCommand.handler({ agent: busy, rawInput: ' truncate-message assistant-1' } as never)
@@ -102,7 +111,7 @@ assert.equal(busyResult.kind, 'error')
 assert.match(String((busyResult as { text: string }).text), /not idle/)
 assert.equal(cutFilterState(busy.session), undefined)
 
-// 6. clear removes both the live filter and the stored point.
+// 7. clear removes both the live filter and the stored point.
 const cleared = await invoke(' clear', agent)
 assert.equal(cleared.kind, 'success')
 assert.equal(agent.session.deriveMessages().length, 5)
@@ -110,7 +119,7 @@ assert.equal(readCut(cutFile, 'session-test'), undefined)
 const clearedAgain = await invoke(' clear', agent)
 assert.equal(clearedAgain.kind, 'error')
 
-// 7. Unknown verb prints usage.
+// 8. Unknown verb prints usage.
 const usage = await invoke(' nope', makeAgent())
 assert.equal(usage.kind, 'error')
 assert.match(String((usage as { text: string }).text), /usage: \/context-prune/)

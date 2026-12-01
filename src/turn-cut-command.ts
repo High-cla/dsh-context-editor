@@ -175,16 +175,25 @@ export function createCutCommand(deps: CutCommandDeps): {
           if (dropped.length === 0) {
             return failure('that message is already the last model-visible message in this Session; nothing was changed.')
           }
+          const droppedIds: string[] = []
+          for (const message of dropped) {
+            const id = message !== null && typeof message === 'object' ? (message as { id?: unknown }).id : undefined
+            if (typeof id !== 'string' || id === '') {
+              return failure('a message after the boundary carries no id, so the cut could not be made exact; nothing was changed.')
+            }
+            droppedIds.push(id)
+          }
           const keptChars = charsOf(kept)
           const droppedChars = charsOf(dropped)
           const cut: CutPoint = {
             afterMessageId: argument,
+            droppedIds,
             ...(turnOfMessage(session, argument) === undefined ? {} : { turn: turnOfMessage(session, argument) }),
             keptMessages: kept.length,
             droppedMessages: dropped.length,
             createdAt: (deps.now?.() ?? new Date()).toISOString(),
           }
-          installCutFilter(session, argument)
+          installCutFilter(session, { afterMessageId: argument, droppedIds })
           const probe = session.deriveMessages() as readonly MessageLike[]
           if (probe.length !== kept.length) {
             removeCutFilter(session)
@@ -195,7 +204,7 @@ export function createCutCommand(deps: CutCommandDeps): {
           const lines = [
             'cut point set after ' + (cut.turn === undefined ? 'the message' : 'turn ' + String(cut.turn)) + ' · boundary message ' + argument,
             'kept ' + num(kept.length) + ' model-visible message(s) · approximately ' + num(keptChars) + ' characters (~' + num(tokensFromChars(keptChars)) + ' tokens, estimated)',
-            'dropped ' + num(dropped.length) + ' message(s) after it · approximately ' + num(droppedChars) + ' characters (~' + num(tokensFromChars(droppedChars)) + ' tokens, estimated) — every later request in this Session omits them',
+            'dropped ' + num(dropped.length) + ' message(s) after it · approximately ' + num(droppedChars) + ' characters (~' + num(tokensFromChars(droppedChars)) + ' tokens, estimated) — every later request in this Session omits exactly these messages, and anything you send afterwards is never dropped',
             'the stored log is untouched: nothing was appended or replaced, so reload, forking and the other plugins stay unaffected',
             'the GUI transcript keeps every message (DSH cannot delete transcript text in place; a session fork is the only way)',
             'cut point: ' + deps.cutFile() + ' (this Session only; /context-prune clear removes it)',
