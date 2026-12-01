@@ -12,7 +12,7 @@ Client half 注册 DSH 的 `conversation.chat.assistant-actions` slot，动作 I
 
 1. 点击“手动裁剪”，Client 调用 DSH 原生 `ctx.uiWorkspace.forkSession(sessionId)` 创建当前会话的分支副本。该方法内部复用 `ctx.sessions.fork`、处理继承标题，但**不会调用 `openSession`，也不会改变当前选择**。
 2. Host 返回 child Session ID 后，Client 对这个副本调用 `/context-prune`，生成只读预览。弹窗显示 revision、候选数量、delivery boundary、写入 gate 和候选摘要。
-3. 仅当 revision 有效、存在 eligible 候选、delivery boundary 已知且 ownership gate 未阻止写入时，确认按钮才可用。
+3. 仅当 revision 有效、至少存在一个 **eligible + undelivered** 候选、delivery boundary 已知且 ownership gate 未阻止写入时，确认按钮才可用。仅有 eligible 数量还不够，因为预览可能包含已经交付给模型的候选。
 4. 用户确认后，Client 只对 child Session 调用 `/context-prune apply <revision> all`，**不附加 `--force`**。Host 再次检查当前 revision 和写入权限，再由原有 pruner 执行 surface replacement。
 5. 操作结束后 Client 重新读取 child Session 预览；当前对话仍停留在 source Session，裁剪后的副本留在 Session 列表中，用户可稍后主动打开。
 
@@ -37,4 +37,4 @@ Slot 与 Branch 相邻关系已在上游 `dsh-v0.2.2-rc.5` 源码核对：
 - `packages/client/ui-chat/src/client/chat/TurnTailNodeView.tsx`
 - `packages/client/ui-chat/src/client/chat/MessageIconActions.tsx`
 
-本次源码接线回归脚本验证 package loader registration、slot ID、排序、session-scoped Remote call 和 no-`--force` apply path。它不代替在真实 DSH Web UI 中验证布局、点击交互、profile 权限及 provider 共装行为；这些仍需在目标 profile 进行集成验收。
+本次源码接线回归脚本验证 package loader registration、slot ID、排序、non-navigating fork、child-session Remote call、RemoteResult 解包、undelivered-candidate gate 和 no-`--force` apply path。它不代替在真实 DSH Web UI 中验证布局、点击交互、profile 权限及 provider 共装行为；这些仍需在目标 profile 进行集成验收。

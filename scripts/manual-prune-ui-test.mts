@@ -45,10 +45,14 @@ const ctx = {
     commands: {
       execute: async (...args) => {
         calls.push(args)
-        return { commandId: 'command-1', result: { kind: 'success', text: [
-          'surface: revision abc123',
-          'candidates: 3 · eligible 2',
-        ].join('\n') } }
+        return { ok: true, value: { commandId: 'command-1', result: { kind: 'success', text: [
+          'surface: 3 tool result(s) · 30000 chars · revision abc123',
+          'boundary: seq 50 — nodes after it are safe to prune',
+          'candidates: 3 · eligible 2 · within-budget 0 · delivered 1',
+          '#1   seq 51    bash          10000 chars  ~2500 tok  eligible · undelivered',
+          '#2   seq 52    read          10000 chars  ~2500 tok  eligible · delivered (cache risk)',
+          'eligible: 2 node(s) · 20000 chars · ~5000 tok',
+        ].join('\n') } } }
       },
     },
   },
@@ -87,6 +91,9 @@ assert.deepEqual(calls, [
 ], 'preview is executed against the child, not the source session')
 assert.equal(openSessionCalls, 0, 'the action never opens or selects the child conversation')
 assert.ok(source.includes("'/context-prune apply ' + preview.revision + ' all"))
+assert.ok(source.includes('preview.undeliveredEligible > 0'), 'confirmation requires an undelivered eligible candidate')
+assert.ok(source.includes("envelope.ok === true ? envelope.value : envelope"), 'RemoteResult success envelope is unwrapped before reading CommandExecution')
+assert.ok(source.includes('envelope.ok === false'), 'RemoteResult error envelope is handled explicitly')
 assert.ok(!source.includes("'/context-prune apply ' + preview.revision + ' all --force"))
 assert.ok(!source.includes('openSession('), 'the client bundle must never navigate to the fork')
 

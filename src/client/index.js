@@ -8,24 +8,45 @@ window.__ModuleLoader__.load({
     const ACTION_SLOT = 'conversation.chat.assistant-actions';
     const ACTION_ID = 'context-editor-manual-prune';
 
-    function commandText(execute, sessionId, line) {
-      if (typeof execute !== 'function') return Promise.reject(new Error('手动裁剪命令服务不可用。'));
-      return Promise.resolve(execute(sessionId, line)).then((execution) => {
-        const result = execution && typeof execution === 'object' && 'result' in execution ? execution.result : execution;
-        if (result == null) throw new Error('DSH 未返回命令结果；请确认 /context-prune 已注册。');
-        if (result.kind === 'error') throw new Error(typeof result.text === 'string' ? result.text : '命令失败。');
-        if (result.kind !== 'success') throw new Error('DSH 返回了无法识别的命令结果。');
-        return typeof result.text === 'string' ? result.text : '';
-      });
+    async function commandText(execute, sessionId, line) {
+      if (typeof execute !== 'function') throw new Error('手动裁剪命令服务不可用。');
+      const envelope = await execute(sessionId, line);
+      if (envelope == null || typeof envelope !== 'object') {
+        throw new Error('DSH 未返回 RemoteResult；请确认 /context-prune 已注册。');
+      }
+      if (envelope.ok === false) {
+        const failure = envelope.error;
+        throw new Error(
+          failure && typeof failure.message === 'string'
+            ? failure.message
+            : 'DSH Remote Command 调用失败。',
+        );
+      }
+      const execution = envelope.ok === true ? envelope.value : envelope;
+      if (execution == null || typeof execution !== 'object') {
+        throw new Error('DSH 未返回命令执行结果。');
+      }
+      const result = execution.result;
+      if (result == null) throw new Error('DSH 未返回命令结果；请确认 /context-prune 已注册。');
+      if (result.kind === 'error') throw new Error(typeof result.text === 'string' ? result.text : '命令失败。');
+      if (result.kind !== 'success') throw new Error('DSH 返回了无法识别的命令结果。');
+      return typeof result.text === 'string' ? result.text : '';
     }
 
     function parsePreview(output) {
       const revisionMatch = /surface:.*?\brevision\s+(\S+)/.exec(output);
       const eligibleMatch = /candidates:\s*\d+\s*·\s*eligible\s+([\d,]+)/.exec(output);
+      // The default Host preview lists every eligible candidate with its
+      // delivery flag. Only eligible + undelivered entries can be applied
+      // without --force; delivered candidates stay visible but not actionable.
+      const undeliveredEligible = output.split(/\r?\n/).filter((line) =>
+        /\beligible\s+·\s+undelivered\s*$/.test(line),
+      ).length;
       return {
         output,
         revision: revisionMatch ? revisionMatch[1] : undefined,
         eligible: eligibleMatch ? Number(eligibleMatch[1].replace(/,/g, '')) : 0,
+        undeliveredEligible,
         writeBlocked: /^write gate:\s*blocked\b/m.test(output),
         boundaryUnknown: /^boundary:\s*unknown\b/m.test(output),
       };
@@ -103,7 +124,7 @@ window.__ModuleLoader__.load({
 
       const applyPreview = async () => {
         if (busy || typeof targetSessionId !== 'string' || preview === null
-          || preview.revision === undefined || preview.eligible <= 0
+          || preview.revision === undefined || preview.undeliveredEligible <= 0
           || preview.writeBlocked || preview.boundaryUnknown) return;
         setBusy(true);
         setError('');
@@ -125,7 +146,7 @@ window.__ModuleLoader__.load({
       };
 
       const canApply = !running && !busy && typeof targetSessionId === 'string'
-        && preview !== null && preview.revision !== undefined && preview.eligible > 0
+        && preview !== null && preview.revision !== undefined && preview.undeliveredEligible > 0
         && !preview.writeBlocked && !preview.boundaryUnknown;
       const button = h('button', {
         type: 'button',
@@ -148,8 +169,9 @@ window.__ModuleLoader__.load({
         ? (targetSessionId === null ? '正在创建不切换当前对话的分支副本…' : '正在读取分支副本的上下文预览…')
         : preview.writeBlocked ? '写入保护已阻止提交。当前配置或运行时所有权尚未通过安全检查。'
         : preview.boundaryUnknown ? '交付边界未知，无法安全区分已交付内容；本次提交已禁用。'
-        : preview.eligible === 0 ? '分支副本中没有可安全裁剪的候选项。原对话未被修改。'
-        : '预览中有 ' + preview.eligible.toLocaleString('zh-CN') + ' 项符合安全裁剪条件。';
+        : preview.undeliveredEligible === 0
+          ? '候选项均已交付给模型；为保护缓存前缀，不会使用 --force，因此本次没有可执行的安全裁剪。原对话未被修改。'
+          : '预览中有 ' + preview.undeliveredEligible.toLocaleString('zh-CN') + ' 项未交付候选可以安全裁剪。';
 
       const overlayStyle = {
         position: 'fixed', inset: 0, zIndex: 10000, display: 'flex',
@@ -212,8 +234,8 @@ window.__ModuleLoader__.load({
         h('button', {
           type: 'button', disabled: !canApply, onClick: () => { void applyPreview(); },
           style: confirmButtonStyle,
-        }, preview && preview.eligible > 0
-          ? '确认裁剪副本 ' + preview.eligible.toLocaleString('zh-CN') + ' 项'
+        }, preview && preview.undeliveredEligible > 0
+          ? '确认裁剪副本 ' + preview.undeliveredEligible.toLocaleString('zh-CN') + ' 项'
           : '确认裁剪'))));
 
       return h(React.Fragment, null, button, dialog);
