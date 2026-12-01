@@ -257,14 +257,22 @@ WIRING OK
 
 ### 6.4 多插件协同落地状态（2026-12-01）
 
-四项已实现并回归（`node scripts/check-all.mts` → 8 套全绿）：
+四项已实现并回归（`node scripts/check-all.mts` → 当前 11 套全绿）：
 
 1. **单 owner**：`mountPruner()` 在 scope 已有 `toolResultPruner` 时 stand-down；探测抛错 fail-closed。
 2. **显式 opt-in**：`config.enabled !== true` 一律 stand-down（reason 含 `explicit opt-in`）。薄壳能被解析 ≠ 该接管。
 3. **外部 pointer 保护**：`src/external.ts` 识别 save-token / Billion / Live Compact marker，命中即原样放行。
 4. **provider 读数**：`/context-prune provider` 与 `preview` 头部第二行；本机 `unknown`（8787 连不上、8788 回 Anthropic 404，bili 是 DSH 内嵌 native 模式无独立端口）。
 
-### 6.5 live profile 清理（2026-12-01）
+### 6.5 路线图 P0 落地（2026-12-01）
+
+- `src/turn-cut-gate.ts`：`runIdleWriteGate(agent, task)` = status 必须 `idle` → `inbox.nextTurn/nextStep` 必须为空 → `Agent.runMaintenance()` 原子claim。依据 `dsh-agent/lib/types/runtime-types.d.ts:115`（`AgentStatus = 'idle' | 'running'`）、`:174`（`readonly status`）、`:66-70`（`Inbox.nextTurn/nextStep`）、`:193-202`（runMaintenance 契约）。
+- `src/truncate-session.ts`：新增 `CutLimits`（`maxLineageDepth` / `maxSurfaceNodes` / `maxElapsedMs`，默认 32 / 20000 / 750）、`operationId` 回执、`alreadyCut` 幂等判定（后缀全为空 tombstone 时不再追加 replacement）。
+- `/context-prune truncate-message <messageId>` 现在必须经 `deps.runIdleWrite`；缺 gate 直接拒绝，busy / 排队 inbox / abort 都零写入；成功输出 `operation <id>`，重复点击输出 `already cut ...`。
+- 测试：`scripts/turn-cut-safety-test.mts`（6 组场景）已注册进 `scripts/check-all.mts` → 11 套全绿。
+- 待办：P0 第 5 项真实 Web profile 端到端需重启 GUI 后人工确认；P1 清理（移除 admission / pruner shim / outline / inspector 等历史能力）尚未开始。
+
+### 6.6 live profile 清理（2026-12-01）
 
 `C:/Users/11/.dsh/profiles/web/node_modules/@deepseek-ai/dsh-compaction-tool-result-pruner` 原是指向
 `D:/git/dsh-context-editor/packages/pruner-shim` 的 junction（drop-in shim 实验遗留），已删除；删除后解析回落到

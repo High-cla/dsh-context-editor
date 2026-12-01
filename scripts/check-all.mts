@@ -12,6 +12,7 @@ const scripts = [
   'scripts/wiring-test.mts',
   'scripts/manual-prune-ui-test.mts',
   'scripts/manual-truncate-test.mts',
+  'scripts/turn-cut-safety-test.mts',
 ]
 
 let failed = 0

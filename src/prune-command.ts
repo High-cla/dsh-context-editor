@@ -31,6 +31,12 @@ export interface PruneCommandDeps {
   writeBlockReason?(agent: unknown, session: unknown): string | undefined
   /** Provider-side context figures (Billion Context); absent means the report says unknown. */
   resolveProvider?(): Promise<ProviderContextReading>
+  /**
+   * Run one write inside the host's atomically-claimed idle phase.
+   * `Agent.runMaintenance` is the gate: it throws when a turn or another
+   * maintenance task already owns the agent.
+   */
+  runIdleWrite?<T>(agent: unknown, task: (signal: AbortSignal) => T | Promise<T>): Promise<T>
 }
 
 /** Thousands-separated integer for report text. */
@@ -206,9 +212,31 @@ export function createPruneCommand(deps: PruneCommandDeps): {
         if (writeBlockReason !== undefined) {
           return { kind: 'error', text: 'context-prune: truncate refused — ' + writeBlockReason + ' Nothing was written.' }
         }
-        try {
-          const result = truncateContextAfterMessage(session as never, messageId)
+        // The write runs inside the host's true-idle maintenance phase. That phase is
+        // claimed atomically, so a click racing a running turn cannot append a
+        // replacement into a surface that is still being driven.
+        const gate = deps.runIdleWrite
+        if (gate === undefined) {
+          return {
+            kind: 'error',
+            text: 'context-prune: truncate refused — this host cannot prove the Session is idle (no atomic maintenance gate). Nothing was written.',
+          }
+        }
+        return (async (): Promise<CommandResult> => {
+          try {
+            const result = await gate(agent, async (signal: AbortSignal) => {
+                if (signal.aborted) {
+                throw new Error('the idle maintenance task was cancelled before writing.')
+              }
+              return truncateContextAfterMessage(session as never, messageId)
+            })
           if (!result.truncated) {
+            if (result.alreadyCut) {
+              return {
+                kind: 'success',
+                text: `context unchanged: turn ${result.turn} is already cut at the end of the model-visible context (replacement seq ${result.replacementSeq}); nothing was written.\noperation ${result.operationId}`,
+              }
+            }
             return {
               kind: 'success',
               text: `context unchanged: turn ${result.turn} is already the end of the model-visible context; nothing was written.`,
@@ -220,15 +248,17 @@ export function createPruneCommand(deps: PruneCommandDeps): {
               `truncated current Session after turn ${result.turn} · kept that turn and its prefix`,
               `removed ${result.removedMessages} model-visible message(s) across ${result.removedNodes} surface node(s) · approximately ${num(result.removedChars)} characters`,
               `surface replacement seq ${result.replacementSeq}; the append-only transcript remains stored, but the removed suffix is omitted from subsequent model requests`,
+              `operation ${result.operationId}; repeated clicks on this boundary reuse it instead of appending another replacement`,
               'the next request may have a lower provider prefix-cache hit beyond the truncation point.',
             ].join('\n'),
           }
-        } catch (error) {
-          return {
-            kind: 'error',
-            text: 'context-prune: truncate refused — ' + (error instanceof Error ? error.message : String(error)) + ' Nothing was changed.',
+          } catch (error) {
+            return {
+              kind: 'error',
+              text: 'context-prune: truncate refused — ' + (error instanceof Error ? error.message : String(error)) + ' Nothing was changed.',
+            }
           }
-        }
+        })()
       }
 
       // Answer a bad verb with the usage line: resolving the pruner first would

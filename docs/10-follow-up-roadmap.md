@@ -40,6 +40,15 @@
 
 **P0 验收：** 未解决的 Host idle P2 已修复；所有单元与脚本测试实际执行通过；至少一轮真实 DSH Web/profile/provider 集成验证通过；busy、unknown、并发、重复点击、跨边界 compact node 均证明不会写入。未满足前不建议合并或发布。
 
+**实现状态（2026-12-01，本地分支）：**
+
+- 第 1 项已落地。`src/turn-cut-gate.ts` 的 `runIdleWriteGate(agent, task)`：先要求 `agent.status === 'idle'`，再要求 `agent.inbox.nextTurn/nextStep` 为空，最后用 `Agent.runMaintenance()` 原子claim 空闲阶段（`dsh-agent/lib/types/runtime-types.d.ts:193-202`；被占用时同步抛出）。`CommandInvocation.agent` 就是该 Agent，所以按钮路径与直接输入 slash command 共用同一 guard。
+- 第 2 项已落地。非 idle、有排队 inbox、宿主没有 `runMaintenance`、或 maintenance signal 已 abort → 拒绝并说明原因，零写入。
+- 第 3 项已落地。`truncateContextAfterMessage(session, messageId, limits?)` 增加 `maxLineageDepth 32` / `maxSurfaceNodes 20000` / `maxElapsedMs 750`（可注入；测试用 3 / 10 / 0 分别证明拒绝且零写入）。
+- 第 4 项已落地。结果携带 `operationId`（sha256 前 16 位，绑定 messageId、`turn/end` seq、assistant seq、节点数、写入前 `surfaceRevision` 与 replacement seq）；重复点击由「后缀全是空 tombstone」判为 `alreadyCut`，不再追加第二个 replacement。
+- 第 5 项未完成。真实 DSH Web profile 端到端（按钮位置、provider 请求不含 suffix、transcript 与 append-only log 仍在）需重启 GUI 后人工验证。
+- 证据：`scripts/turn-cut-safety-test.mts`（6 组场景，含 gate 自身）与 `scripts/manual-truncate-test.mts`；`node scripts/check-all.mts` → 11 套全绿。
+
 ### P1 — 收敛代码职责，清理历史功能
 
 **目标：** 让代码结构与单一职责矩阵一致，而不是继续叠加 M0–M7 历史功能。

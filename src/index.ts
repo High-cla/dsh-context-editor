@@ -17,6 +17,7 @@ import { DEFAULT_CONFIG, measureContent } from './truncate.ts'
 import { recordAdmission } from './admission-stats.ts'
 import type { ToolBudget, TruncateConfig } from './truncate.ts'
 import { readProviderContext } from './provider-status.ts'
+import { runIdleWriteGate } from './turn-cut-gate.ts'
 import { manualWriteBlockReason } from './write-guard.ts'
 import type { ManualContextAuthority } from './write-guard.ts'
 import type { PrunableSession } from './session-view.ts'
@@ -110,6 +111,8 @@ export function apply(ctx: Context, config: Config = {}): void {
       // Provider figures come from Billion Context when its status endpoint answers;
       // otherwise the report says unknown instead of reusing the surface estimate.
       resolveProvider: () => readProviderContext({ endpoints: config.provider?.statusUrls, timeoutMs: config.provider?.timeoutMs }),
+      // Status, queued input, then the atomically-claimed idle phase (src/turn-cut-gate.ts).
+      runIdleWrite: (target: unknown, task: (signal: AbortSignal) => unknown) => runIdleWriteGate(target, task),
       writeBlockReason: (_agent, session) => manualWriteBlockReason(
         config.manual?.contextAuthority ?? 'unknown',
         session as PrunableSession,

@@ -5,8 +5,13 @@
  * the current surface suffix, leaving the selected turn and its prefix in place.
  * The visible transcript is therefore retained; only subsequent model requests
  * omit the replaced suffix.
+ *
+ * Everything here is bounded: a cut walks replacement lineage, so an unbounded
+ * chain, a huge surface, or a pathological log could stall the host. Limits are
+ * injectable so tests can prove each refusal without building a huge log.
  */
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
+import { surfaceRevision } from './session-view.ts'
 import { measureContent } from './truncate.ts'
 import type { PrunableSession } from './session-view.ts'
 
@@ -21,6 +26,19 @@ interface RuntimeEvent extends LogRecord {
   readonly sourceEventSeqs?: unknown
 }
 
+/** Resource bounds for one cut; every field is injectable for tests. */
+export interface CutLimits {
+  /** Maximum replacement-lineage recursion depth. */
+  readonly maxLineageDepth: number
+  /** Maximum current surface nodes walked. */
+  readonly maxSurfaceNodes: number
+  /** Wall-clock budget for the whole decision, in milliseconds. */
+  readonly maxElapsedMs: number
+}
+
+/** Shipped defaults: generous for a long session, small against a pathological one. */
+export const DEFAULT_CUT_LIMITS: CutLimits = { maxLineageDepth: 32, maxSurfaceNodes: 20000, maxElapsedMs: 750 }
+
 export interface TruncateContextResult {
   readonly truncated: boolean
   readonly turn: number
@@ -29,12 +47,33 @@ export interface TruncateContextResult {
   readonly removedMessages: number
   readonly removedChars: number
   readonly replacementSeq?: number
+  /** Stable receipt for this boundary: same inputs, same id. */
+  readonly operationId: string
+  /** True when an earlier cut already ends the surface at this boundary. */
+  readonly alreadyCut: boolean
+}
+
+/** Stable operation receipt, so a repeated click maps to one auditable id. */
+function operationId(parts: readonly (string | number)[]): string {
+  const hash = createHash('sha256')
+  for (const part of parts) hash.update(String(part)).update('\u0000')
+  return hash.digest('hex').slice(0, 16)
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
     ? value as Record<string, unknown>
     : undefined
+}
+
+/** Thrown when a bound is exhausted; the message names the bound for the report. */
+class CutLimitError extends Error {}
+
+/** Enforce the wall-clock budget between expensive steps. */
+function checkDeadline(deadline: number, maxElapsedMs: number): void {
+  if (Date.now() >= deadline) {
+    throw new CutLimitError('the cut exceeded its time budget (' + maxElapsedMs + ' ms) before writing anything.')
+  }
 }
 
 /**
@@ -47,9 +86,18 @@ function sourceRoots(
   seq: number,
   memo: Map<number, readonly number[]>,
   visiting: Set<number>,
+  depth: number,
+  limits: CutLimits,
+  deadline: number,
 ): readonly number[] {
   const cached = memo.get(seq)
   if (cached !== undefined) return cached
+  if (depth > limits.maxLineageDepth) {
+    throw new CutLimitError(
+      'surface replacement lineage depth exceeds ' + limits.maxLineageDepth + ' (node ' + seq + '); refusing to walk it.',
+    )
+  }
+  checkDeadline(deadline, limits.maxElapsedMs)
   if (visiting.has(seq)) throw new Error('surface replacement lineage contains a cycle.')
   const event = session.eventAt(seq) as RuntimeEvent | undefined
   if (event === undefined) throw new Error(`surface node ${seq} is missing from the Session log.`)
@@ -76,7 +124,7 @@ function sourceRoots(
       if (typeof source !== 'number' || !Number.isSafeInteger(source) || source < 0 || source >= seq) {
         throw new Error(`surface replacement ${seq} has an invalid source seq.`)
       }
-      for (const root of sourceRoots(session, source, memo, visiting)) roots.add(root)
+      for (const root of sourceRoots(session, source, memo, visiting, depth + 1, limits, deadline)) roots.add(root)
     }
   } finally {
     visiting.delete(seq)
@@ -87,18 +135,39 @@ function sourceRoots(
   return result
 }
 
+/** Whether a suffix node is the empty tombstone an earlier cut wrote. */
+function isCutTombstone(session: PrunableSession, seq: number): boolean {
+  const event = session.eventAt(seq) as RuntimeEvent | undefined
+  if (event === undefined) return false
+  if (event.type !== 'system/message' && event.type !== 'developer/message') return false
+  if (record(event.surfaceOp)?.op !== 'replace') return false
+  const message = session.deriveEventMessage(event)
+  return message === null || message === undefined || (Array.isArray(message.content) && message.content.length === 0)
+}
+
 /**
  * Cut the current surface after the completed turn containing messageId.
  *
  * Any replacement that mixes source nodes from both sides of the requested
  * boundary is refused: the aggregate cannot be split without inventing content.
+ * @param session - current Session (read + one append).
+ * @param messageId - id of the completed Assistant message that ends the kept prefix.
+ * @param overrides - bounded-resource overrides for tests.
  */
 export function truncateContextAfterMessage(
   session: PrunableSession,
   messageId: string,
+  overrides: Partial<CutLimits> = {},
 ): TruncateContextResult {
+  const limits: CutLimits = { ...DEFAULT_CUT_LIMITS, ...overrides }
+  const deadline = Date.now() + limits.maxElapsedMs
   if (typeof messageId !== 'string' || messageId.trim() === '') {
     throw new Error('a completed Assistant message id is required.')
+  }
+  if (session.surface.nodes.length > limits.maxSurfaceNodes) {
+    throw new CutLimitError(
+      'too many surface nodes (' + session.surface.nodes.length + ' > ' + limits.maxSurfaceNodes + '); refusing to walk the lineage.',
+    )
   }
 
   const matches = session.log.filter((event) => {
@@ -137,7 +206,8 @@ export function truncateContextAfterMessage(
   let selectedMessageIsRepresented = false
 
   for (let index = 0; index < nodes.length; index++) {
-    const roots = sourceRoots(session, nodes[index], memo, new Set())
+    checkDeadline(deadline, limits.maxElapsedMs)
+    const roots = sourceRoots(session, nodes[index], memo, new Set(), 0, limits, deadline)
     if (roots.includes(assistant.seq)) selectedMessageIsRepresented = true
     const hasPrefixSource = roots.some((source) => source <= turnEnd.seq)
     const hasSuffixSource = roots.some((source) => source > turnEnd.seq)
@@ -163,17 +233,33 @@ export function truncateContextAfterMessage(
     throw new Error('the selected Assistant message is no longer represented on the current model-visible surface; refusing to truncate a context that cannot preserve it.')
   }
 
+  const boundaryReceipt = [messageId, turnEnd.seq, assistant.seq, nodes.length]
+
   if (suffixStart < 0) {
     return {
       truncated: false, turn, boundarySeq: turnEnd.seq,
       removedNodes: 0, removedMessages: 0, removedChars: 0,
+      operationId: operationId(['end', ...boundaryReceipt]), alreadyCut: false,
     }
   }
 
   const suffix = nodes.slice(suffixStart)
+  const tombstones = suffix.filter((seq) => isCutTombstone(session, seq))
+  if (tombstones.length === suffix.length) {
+    // A previous cut already replaced this whole suffix: report the existing
+    // receipt instead of appending a second, semantically identical replacement.
+    return {
+      truncated: false, turn, boundarySeq: turnEnd.seq,
+      removedNodes: 0, removedMessages: 0, removedChars: 0,
+      replacementSeq: tombstones[0], alreadyCut: true,
+      operationId: operationId(['cut', ...boundaryReceipt, tombstones[0]]),
+    }
+  }
+
   let removedMessages = 0
   let removedChars = 0
   for (const seq of suffix) {
+    checkDeadline(deadline, limits.maxElapsedMs)
     const event = session.eventAt(seq)
     if (event === undefined) throw new Error(`surface node ${seq} is missing from the Session log.`)
     const message = session.deriveEventMessage(event)
@@ -182,15 +268,17 @@ export function truncateContextAfterMessage(
     if (Array.isArray(message.content)) removedChars += measureContent(message.content)
   }
 
-  // Replacing the suffix with an empty system node is a legal native surface
-  // replacement. Empty system messages project to no provider message.
   if (removedMessages === 0) {
     return {
       truncated: false, turn, boundarySeq: turnEnd.seq,
       removedNodes: 0, removedMessages: 0, removedChars: 0,
+      operationId: operationId(['empty', ...boundaryReceipt]), alreadyCut: false,
     }
   }
 
+  // Replacing the suffix with an empty system node is a legal native surface
+  // replacement. Empty system messages project to no provider message.
+  const revisionBefore = surfaceRevision(session)
   const replacement = session.append('system/message', {
     turn,
     step,
@@ -217,5 +305,7 @@ export function truncateContextAfterMessage(
     removedMessages,
     removedChars,
     replacementSeq: replacement.seq,
+    alreadyCut: false,
+    operationId: operationId(['cut', ...boundaryReceipt, replacement.seq, revisionBefore]),
   }
 }
