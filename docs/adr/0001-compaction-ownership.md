@@ -1,45 +1,34 @@
-# ADR 0001 — Live Compact 的归属（M4 前置裁决）
+# ADR 0001 — Live Compact / Billion Context 的压缩归属
 
-- 状态：**提案（未实施）**
+- 状态：**已被 ADR 0004 修订**
 - 日期：2026-12-01
-- 决策范围：M4（Live Compact）与当前 profile 里已安装的 `dsh-live-compact@1.1.14` 的关系
+- 决策范围：M4（自动历史 compact）与当前 profile 的 `dsh-live-compact` / `billion-context` 关系
 
-## 背景（实测事实）
+## 背景（实测与文档事实）
 
-`/c/Users/11/.dsh/profiles/web/node_modules/dsh-live-compact/cordis.patch.yml`：
+M0 profile 勘察记录了 `dsh-live-compact@1.1.14`、`billion-context@0.1.218` 两个包均已安装，并看到 Live Compact 的 `takeoverPresets: true` patch。但包存在、patch 存在和 provider 代理 active 是三种不同事实；需通过运行日志、`dsh-live-compact status` 与 Billion Context `/acp` / status 确认当前 owner。
 
-```yaml
-- insert:
-    - id: compaction-spine
-      name: dsh-live-compact
-      config:
-        takeoverPresets: true
-```
+职责不同：
+- Live Compact：DSH 本地回合结束的增量 compact、spine/checkpoint、shadow 备份。
+- Billion Context：provider-side 长会话分层折叠与按需恢复；native plugin 模式保持 DSH 本地 transcript 无损，实际 provider context 由其状态面板/ACP 报告。
 
-`dsh --profile web --dump-config` 显示 `compaction-basic` 顶层 `disabled: true`，agent preset 组内启用
-`compaction-basic` + `command-compact` + `tool-result-pruner`，组上声明
-`isolate: { compaction: true, toolResultPruner: true }`。
+## 决策
 
-DSH 的 `ctx.compaction` 是单一 `CompactionEngine` seam（`dsh-compaction/src/index.ts:119`）。
-两个插件同时 `takeoverPresets` 会互相覆盖，后者静默胜出。
+**本项目不实现第二套 `CompactionEngine`（M4 adapter-only）。**
 
-## 选项
+1. Billion Context active：由 Billion Context 负责新历史折叠；Live Compact 必须 stand down。需要恢复既有 Live Compact 卡片时，评估其 1.1.15 `SPINE_STAND_DOWN=1` 只读恢复模式。
+2. Billion Context inactive：可以由 Live Compact 单独负责本地回合结束 compact。
+3. 两个引擎不得同时提交同一历史区间的 replacement/checkpoint。
+4. Context Editor 只提供 owner 诊断、provider-vs-surface 计量区分和只读审计，不复制切点选择、摘要、checkpoint、shadow 或恢复引擎。
 
-| 选项 | 做法 | 代价 | 风险 |
-|---|---|---|---|
-| A. 不接管 | 本插件只做 M2 入场限幅 + M3 受控 pruner + M5 手动裁剪，Live Compact 交给 `dsh-live-compact` | M4 目标让渡 | 低；但自动 compaction 行为不受本插件审计 |
-| B. 取代 | 实现自己的 `CompactionEngine`，安装时要求用户禁用 `dsh-live-compact` | 需完整重做范围规划/摘要/checkpoint | 高；两栈并存时行为不可预测 |
-| C. 协作 | 只提供策略数据（cache spine、checkpoint floor、keep window），由 `dsh-live-compact` 消费 | 需要对方暴露扩展点 | 中；受第三方插件版本约束 |
+## M0 profile 的具体限制
 
-## 建议
+当前报告记录的是 Live Compact 1.1.14，而不是 1.1.15。1.1.14 README/CHANGELOG 有 Billion 兼容让位逻辑；1.1.15 另提供 stand-down 后只读恢复旧卡片的能力。不能把 1.1.15 行为假定为 1.1.14 已有。
 
-**暂选 A**，并在 M4 开工前重新评估：
+## 未决的运行时验证
 
-1. M2/M3/M5 的价值不依赖接管 `ctx.compaction`（入场限幅与手动裁剪都可独立成立）。
-2. 接管 `CompactionEngine` 属于「第二系统效应」高风险区：范围规划、摘要质量、checkpoint 语义都要从头验证。
-3. 若 M4 仍要自研，**必须**在安装说明中要求先移除 `dsh-live-compact`（或关闭其 `takeoverPresets`），并在 `dump-config` 中验证只有一个 `compaction` provider。
+- 当前 profile 中 Billion Context 是否实际 active、是否每次请求都经过 proxy。
+- Live Compact 当前状态是 owner、stand-down，还是其他状态。
+- 两者当前版本和具体 preset composition 下是否只存在一个 active compaction writer。
 
-## 未决
-
-- `dsh-live-compact` 是否暴露可消费的策略接口（C 路线可行性）——未勘察。
-- 用户对本插件「审计自己发起的压缩」的实际需求强度——未确认。
+验证步骤见 `docs/08-plugin-coordination.md`。本 ADR 不以安装清单代替运行态证据。
