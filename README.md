@@ -1,1 +1,25 @@
-# dsh-context-editor
+# DSH Context Editor
+
+面向 DeepSeek Harness（DSH）的缓存前缀感知上下文裁剪插件设计与开发文档。
+
+本仓库当前交付设计规格，不代表已经实现或验证运行时行为。文档以 DSH 上游公开 API 为依据，实施前必须针对实际安装的 DSH 版本重新核对 API、profile composition 与 provider 请求行为。
+
+## 文档导航
+
+- [产品与架构设计](docs/01-architecture.md)
+- [缓存前缀保护与裁剪算法](docs/02-cache-prefix-and-pruning.md)
+- [DSH 插件集成与配置](docs/03-dsh-integration.md)
+- [安全边界与数据一致性](docs/04-safety-and-consistency.md)
+- [实施计划、测试与验收](docs/05-implementation-and-tests.md)
+- [参考项目与取舍](docs/REFERENCES.md)
+
+## 核心决策
+
+1. **Admission first**：工具结果首次进入 session surface 前限幅。
+2. **Cache Prefix First**：已经交付给 provider 的节点不可被自动改写。
+3. **分层压缩**：首轮限幅、回合结束 live compact、用户显式裁剪、长期记忆沉淀分别处理。
+4. **尊重 append-only**：通过 DSH 支持的 surface replacement 操作形成模型可见投影，不直接编辑底层日志。
+5. **诚实报告缓存代价**：N→1 replacement 会从首个变化 token 起影响后续 prefix cache；不能承诺任意裁剪后仍完全命中缓存。
+6. **Preview before commit**：展示目标、风险、预计 token 节省和缓存影响，再由用户确认。
+
+目标是在减少长会话上下文成本的同时，最大限度保留稳定的系统提示、工具定义、历史前缀和已完成任务的关键状态；任何不确定状态都优先保留原文。
