@@ -105,6 +105,8 @@ cd /d/git/dsh-context-editor && node scripts/link-shim.mts && node scripts/verif
 12. **`toolResultPruner` 只能有一个 provider**：cordis 同一 isolate 内第二次 `provide` 直接抛
     `service "toolResultPruner" has been registered at <fiber>`（`cordis/lib/index.js:1400`）。
     M3 挂载走 `mountPruner()`：scope 里已有 owner → 干净 stand-down；探测本身失败 → fail-closed 不注册。
+    另外**必须显式 opt-in**：`config.enabled !== true` 一律 stand-down（reason 含 `explicit opt-in`）。
+    因为薄壳 junction 让内置包名解析到我们的代码，「能被解析」不等于「该接管」（2026-12-01 加）。
 13. **外部 pointer 一律不改写**：`[save-token #…]`、`save_token_expand`、`[±N chars]`、`[live-compact …]`
     出现即跳过折叠/截断（`src/external.ts`，M2 与 M5 两层）。指向别人存储的指针一旦被切掉就无法恢复。
 8. **没有 delivered 标记**：交付边界只能由 log-only 的 `request/header` 快照推导，
@@ -112,7 +114,9 @@ cd /d/git/dsh-context-editor && node scripts/link-shim.mts && node scripts/verif
 
 ## 5. 多插件协同审查补充（2026-12-01）
 
-读取 [docs/08-plugin-coordination.md](08-plugin-coordination.md) 与 [ADR 0004](adr/0004-plugin-coordination.md)。当前 M0 profile 已安装 save-token、Billion Context、Live Compact；不要让 Context Editor M2 与 save-token 同时改写工具结果，也不要启用 Context Editor pruner shim 与 Live Compact 争用 `toolResultPruner`。M4/M6 改为 adapter-only / 暂缓自研。Billion Context active 时，provider-side context 与 DSH surface 不等价，M5 写操作须先有可验证的 range mapping。
+读取 [docs/08-plugin-coordination.md](08-plugin-coordination.md) 与 [ADR 0004](adr/0004-plugin-coordination.md)。当前 M0 profile 已安装 save-token、Billion Context、Live Compact；不要让 Context Editor M2 与 save-token 同时改写工具结果，也不要启用 Context Editor pruner shim 与 Live Compact 争用 `toolResultPruner`。
+当前 profile 里 `node_modules/@deepseek-ai/dsh-compaction-tool-result-pruner` 是指向 `packages/pruner-shim` 的 junction，
+但 patch 未写 `enabled: true`，所以它解析得到却保持 inert —— `node scripts/joint-acceptance.mts` 判定 `PASS toolResultPruner ownership`。M4/M6 改为 adapter-only / 暂缓自研。Billion Context active 时，provider-side context 与 DSH surface 不等价，M5 写操作须先有可验证的 range mapping。
 
 ### 5.1 M2 联合配置
 

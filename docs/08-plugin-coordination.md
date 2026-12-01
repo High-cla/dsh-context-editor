@@ -111,6 +111,8 @@
 
 其余决策：
 - 不安装/启用 `dsh-context-editor/pruner` shim，除非明确选择它作为唯一 `toolResultPruner` provider。
+  已实现硬门槛（`src/pruner.ts` `mountPruner`）：无 `enabled: true` 直接 stand-down（reason 含 `explicit opt-in`），
+  即使 junction 让内置包名解析到本项目也不接管；有 owner 或 ownership 不可验证时同样不注册。
 - 选择且只选择一个回合结束/长历史 compaction owner：Billion Context 或 Live Compact。若二者协同，按 Live Compact 版本说明启用 stand-down / legacy read-only restore，不让两边同时提交新 compact。
 - Billion Context active 时，provider-side 统计以其 status/ACP 为准；M5 写操作 fail closed，直到能映射 provider ranges。
 - IoT thinking rewrite 保持独立；Context Editor 不处理 reasoning。

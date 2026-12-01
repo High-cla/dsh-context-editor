@@ -70,6 +70,7 @@ try {
   writeFileSync(join(root, 'cordis-pruner.yml'), `- id: context-editor-pruner
   name: dsh-context-editor/pruner
   config:
+    enabled: true
     thresholdChars: 4096
     headChars: 2048
     tailChars: 512
@@ -94,6 +95,7 @@ try {
   writeFileSync(join(root, 'cordis-shim.yml'), `- id: tool-result-pruner
   name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
   config:
+    enabled: true
     thresholdChars: 8192
     headChars: 4096
     tailChars: 1024
@@ -120,6 +122,7 @@ try {
   writeFileSync(join(root, 'cordis-late.yml'), `- id: tool-result-pruner
   name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
   config:
+    enabled: true
     thresholdChars: 2048
 `)
   const lateCtx: any = await boot('wiring-test', join(root, 'cordis-late.yml'), [], (hostCtx: any) => {

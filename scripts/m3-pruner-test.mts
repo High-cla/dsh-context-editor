@@ -109,9 +109,17 @@ function fakeCtx(existing: { present: boolean; value?: unknown; throws?: boolean
 }
 
 {
+  const ctx = fakeCtx({ present: false })
+  const outcome = mountPruner(ctx, {})
+  check(outcome.provided === false, 'an unconfigured mount stands down instead of claiming the service')
+  check(String(outcome.reason).includes('explicit opt-in'), 'the default skip reason asks for explicit opt-in')
+  check(ctx.provided.length === 0 && registeredPrunerCount() === 0, 'a default mount writes nothing')
+}
+
+{
   const owner = { guarded: true, external: true }
   const ctx = fakeCtx({ present: true, value: owner })
-  const outcome = mountPruner(ctx, {})
+  const outcome = mountPruner(ctx, { enabled: true })
   check(outcome.provided === false, 'an existing owner stops this plugin from providing toolResultPruner')
   check(String(outcome.reason).includes('already owned'), 'the skip reason names the existing owner')
   check(ctx.provided.length === 0, 'no duplicate provide() reaches cordis (cordis would throw at index.js:1400)')
@@ -120,7 +128,7 @@ function fakeCtx(existing: { present: boolean; value?: unknown; throws?: boolean
 
 {
   const ctx = fakeCtx({ present: false })
-  const outcome = mountPruner(ctx, {})
+  const outcome = mountPruner(ctx, { enabled: true })
   check(outcome.provided === true, 'an empty scope lets this plugin provide the pruner')
   check(ctx.provided.length === 1 && ctx.provided[0] === 'toolResultPruner', 'the provided name is toolResultPruner')
   check(registeredPrunerCount() === 1, 'the mount publishes itself to the registry')
@@ -130,7 +138,7 @@ function fakeCtx(existing: { present: boolean; value?: unknown; throws?: boolean
 
 {
   const ctx = fakeCtx({ present: false, throws: true })
-  const outcome = mountPruner(ctx, {})
+  const outcome = mountPruner(ctx, { enabled: true })
   check(outcome.provided === false, 'an unreadable scope fails closed instead of registering twice')
   check(String(outcome.reason).includes('cannot be verified'), 'the skip reason says ownership could not be verified')
   check(ctx.provided.length === 0 && registeredPrunerCount() === 0, 'a failed-closed mount writes nothing')

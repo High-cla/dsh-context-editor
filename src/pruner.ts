@@ -28,6 +28,11 @@ export const PRUNE_MARKER = '\n\n[... tool result middle pruned ...]\n\n'
 
 /** Raw plugin configuration, isomorphic with the built-in pruner. */
 export interface PruneConfig {
+  /**
+   * Explicit opt-in to become the scope's `toolResultPruner` provider.
+   * Default off: in a co-install profile another plugin owns this service.
+   */
+  readonly enabled?: boolean
   readonly thresholdChars?: number
   readonly headChars?: number
   readonly tailChars?: number
@@ -94,7 +99,7 @@ export interface PruneOptions {
   readonly force?: boolean
 }
 
-const CONFIG_KEYS = new Set(['thresholdChars', 'headChars', 'tailChars'])
+const CONFIG_KEYS = new Set(['enabled', 'thresholdChars', 'headChars', 'tailChars'])
 
 /**
  * Validate pruning budgets exactly like the built-in pruner.
@@ -271,6 +276,14 @@ function inspectOwner(ctx: any): { ok: boolean; value?: unknown; error?: string 
  * @param config - pruning budgets from the profile patch.
  */
 export function mountPruner(ctx: any, config: PruneConfig = {}): PrunerMountOutcome {
+  // Being resolvable is not being wanted: the shim answers the built-in package
+  // name, so a co-install profile would otherwise take the service away from the
+  // plugin that legitimately owns it (docs/08-plugin-coordination.md §5).
+  if (config.enabled !== true) {
+    const reason = 'pruner mounting requires explicit opt-in (config enabled: true); another plugin owns toolResultPruner in a co-install profile'
+    warn(ctx, 'context-editor-pruner: ' + reason)
+    return { provided: false, reason }
+  }
   const owner = inspectOwner(ctx)
   if (!owner.ok) {
     const reason =
