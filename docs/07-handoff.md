@@ -108,7 +108,7 @@ cd /d/git/dsh-context-editor && node scripts/link-shim.mts && node scripts/verif
 
 ## 6. 未完成 / 未闭合
 
-### 5.1 插件 wiring 真实装载 ✅ 已闭合（2026-12-01）
+### 6.1 插件 wiring 真实装载 ✅ 已闭合（2026-12-01）
 
 `node scripts/wiring-test.mts` 用真实 `@deepseek-ai/dsh-app-boot` 的 `boot()` 挂载临时
 profile 根（`node_modules/dsh-context-editor` → 本仓库 junction）：
@@ -141,7 +141,7 @@ WIRING OK
   `cannot get property "commands" without inject`（`cordis/lib/index.js:1257`）。
   M3 的 per-agent 注册同样受此约束。
 
-### 5.2 M2 现状（2026-12-01 起 admission 在 live profile 开启）
+### 6.2 M2 现状（2026-12-01 起 admission 在 live profile 开启）
 
 - `profiles/web/cordis.patch.yml` 的 `context-editor` 条目已改为 `admission.enabled: true`，
   阈值取默认 8192 / head 4096 / tail 1024（`src/truncate.ts` `DEFAULT_CONFIG`）。
@@ -153,7 +153,7 @@ WIRING OK
   `tool/result` 事件内容已是限幅版（05 文档集成测试第 4 条）。
 - `agent.session` 属性名未在真实 Agent 上验证（`renderInspection` 有运行时兜底报错）。
 
-### 5.3 M3 的两件事 ✅ 已定案（2026-12-01，选「替换」）
+### 6.3 M3 的两件事 ✅ 已定案（2026-12-01，选「替换」）
 
 - **注册层级**：pruner 是 per-agent-preset 组内的服务实例。本实现是独立子路径插件
   `dsh-context-editor/pruner`，在被挂载的作用域里 `ctx.provide('toolResultPruner', ...)`，
