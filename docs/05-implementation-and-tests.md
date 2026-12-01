@@ -29,6 +29,8 @@ P1 删除的历史模块：`admission.ts`、`condense.ts`、`external.ts`、`adm
 8. 回执 `operationId` = sha256 前 16 位，绑定 messageId、`turn/end` seq、assistant seq、节点数、写入前 `surfaceRevision`、replacement seq。
 9. 后缀已全是空 tombstone → `alreadyCut: true`，不再追加第二个 replacement。
 
+> **验证陷阱**：JSONL 里的 `sourceEventSeqs` 是区间编码（`[[28,30],33]`），校验器要的是展开后的数组（`[28,29,30,33]`）。直接拿裸 JSONL 喂 `assertReleasedV4Relationships` 会误报 `replacement sourceEventSeqs omit a shadowed surface node`；先按 `dsh-session/lib/index.js:1047` 的 `decodeSeqRanges` 展开再校验。真实重放：会话 `session-c7c26a3b-…` 的 cut 事件 `seq 39`（span `28-33`，sources `[28,29,30,33]`）→ `RELATIONSHIPS: OK`、`FULL RESTORE: OK`。
+
 > **2026-12-01 回归（已修复）**：修复前 writer 在**两轮之间**直接 append `system/message`，运行期接受、重载时被拒（`SessionFormatError: system/message does not match an open turn and step`），会话 `session-69a88110-…` 一度无法加载。证据、修复与修复工具见 `docs/07-handoff.md` §6.7，回归检查见 `scripts/session-format-legality-test.mts`（用安装版 `assertReleasedV4Relationships` 重放整份日志）。
 
 ## 3. 安全 gate（`src/turn-cut-gate.ts`）

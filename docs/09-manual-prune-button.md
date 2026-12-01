@@ -23,6 +23,7 @@ Client half 注册 DSH 的 `conversation.chat.assistant-actions` slot，动作 I
 - **跨边界 replacement**：如果已有 compacted surface node 的来源同时落在保留区和截断区，单一 replacement 无法无损拆分；Host 拒绝操作，且不写入任何事件。
 - **外部 owner gate**：`manual.contextAuthority` 必须明确为 `dsh-surface`，且检测到 Billion Context 代理、provider rewrite 或外部工具时拒绝写入。该闸门不能通过 force 绕开。
 - **无 undo**：append-only 日志保留原始记录，但当前 surface 的后续内容不提供按钮级恢复流程。
+- **GUI 文字不会消失（设计如此，2026-12-01 定案）**：DSH 的转录由 append-only 日志派生，`dsh-session-persistence-jsonl/README.md:167` 明写「没有任何删除会话文件的 API」；也没有 rewind/undo，`compaction/prune` 只是记账（客户端不据此隐藏既有行）。所以点完剪刀后聊天区仍显示被移除的消息——唯一能让文字真正消失的机制是 DSH 原生 fork（`SessionStore.fork(source, boundary, childId)`，seed = 保留前缀，即每条消息上的 Branch 按钮）。用户 2026-12-01 选择**保持同会话原地截断**，因此验收方式是「模型看不到」而不是「界面上消失」；验证技巧：点完后问「我上一条消息是什么」，模型会答出保留前缀里的最后一条。
 
 ## Host 写入不变量
 

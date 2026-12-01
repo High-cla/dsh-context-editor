@@ -330,6 +330,8 @@ installed relationships validator: OK
 
 **代码修复**：`src/truncate-session.ts` 新增 `resolveBracket(session)` —— 日志尾部已有 open turn+step（崩溃/续跑留下）就直接写进去；都没有则开一个 maintenance turn（`turn/start` + `step/start`，序号 = 日志最大 turn + 1），写完 `step/end` + `turn/end`；有 turn 却无 step → 拒绝。tombstone 本身仍是空 `content` 的 `system/message`，DSH 投影直接丢弃（`dsh-session/lib/index.js:226`）。
 
+**「GUI 文字没变化」的结论（2026-12-01，用户提问后定案）**：转录由 append-only 日志派生，`dsh-session-persistence-jsonl/README.md:167` 明写「没有任何删除会话文件的 API」；`rewind`/`undo` 在这套包里不存在；`compaction/prune` 只是记账，`dsh-client-ui-chat` 不据此隐藏既有行（它只在渲染 compact 卡片时用 `compactSource`）。因此同会话原地截断**永远**只是「模型看不到」，界面必然保留。真删除的唯一机制是 `dsh-session/lib/index.js:2097 SessionStore.fork(source, boundary, childSessionId)`（seed = 保留前缀；GUI 里是每条消息的 Branch 按钮）。用户选**保持现状**，所以验收改为「模型看不到」；回执文案已改成直说这一点，并给出验证技巧（问「我上一条消息是什么」）。
+
 **回归**：`scripts/session-format-legality-test.mts` —— 构造合法 V4 日志 → 截断 → 安装版 `assertReleasedV4Relationships` 重放；并带反证：把同一 replacement 写在花括号外必须抛 `does not match an open turn and step`。已注册进 `scripts/check-all.mts`（5 套）。
 
 **真实数据复核**：修复后的真实日志 + 固定 writer 的 5 个事件（maintenance turn 73，tombstone 覆盖 `5311`–`5315` 四个 surface 节点）交给安装版校验器 → `OK`。

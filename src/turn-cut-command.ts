@@ -100,7 +100,8 @@ export function createCutCommand(deps: CutCommandDeps): {
             text: [
               `truncated current Session after turn ${result.turn} · kept that turn and its prefix`,
               `removed ${result.removedMessages} model-visible message(s) across ${result.removedNodes} surface node(s) · approximately ${num(result.removedChars)} characters`,
-              `surface replacement seq ${result.replacementSeq}; the append-only transcript remains stored, but the removed suffix is omitted from subsequent model requests`,
+              `surface replacement seq ${result.replacementSeq}; only model requests drop the removed suffix`,
+              'the GUI transcript is append-only by design (DSH has no in-place transcript deletion), so the removed messages stay visible here — a session fork is the only way to make them disappear from the UI',
               `operation ${result.operationId}; repeated clicks on this boundary reuse it instead of appending another replacement`,
               'a provider-side history owner (Billion Context native mode) reconciles this as a client-side history rewrite and re-anchors on its next request; expect one extra full resent request and a coverage gap for the removed range.',
               'the next request may have a lower provider prefix-cache hit beyond the truncation point.',
