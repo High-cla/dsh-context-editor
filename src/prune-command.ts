@@ -221,7 +221,7 @@ export function createPruneCommand(deps: PruneCommandDeps): {
               `removed ${result.removedMessages} model-visible message(s) across ${result.removedNodes} surface node(s) · approximately ${num(result.removedChars)} characters`,
               `surface replacement seq ${result.replacementSeq}; the append-only transcript remains stored, but the removed suffix is omitted from subsequent model requests`,
               'the next request may have a lower provider prefix-cache hit beyond the truncation point.',
-            ].join('\\n'),
+            ].join('\n'),
           }
         } catch (error) {
           return {
