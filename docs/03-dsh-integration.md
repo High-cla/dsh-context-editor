@@ -16,25 +16,17 @@ DSH customize-dsh 资料记录的上游快照为 0.2.2-rc.2（2026-11-13 核验�
 ## 推荐包形态
 
     dsh-context-editor/
-      package.json
-      cordis.patch.yml
-      index.js
+      package.json          exports: "." / "./client"; dsh.bundle.patch; dsh.client.inject
+      cordis.patch.yml      insert: id context-editor → dsh-context-editor（仅 manual.contextAuthority）
       src/
-        admission-guard.js
-        guarded-pruner.js
-        delivery.js
-        candidate-planner.js
-        truncate.js
-        token-meter.js
-        compact-coordinator.js
-        manual-prune.js
-        audit-store.js
-        config.js
-        ui/
-      test/
-        unit/
-        integration/
-        fixtures/
+        index.ts            name / inject(['commands']) / apply / default
+        turn-cut-command.ts 唯一命令 /context-prune truncate-message <assistantMessageId>
+        turn-cut-gate.ts    原子 idle gate
+        truncate-session.ts 边界、lineage、限界、替换、回执
+        surface.ts          最小 surface 抽象
+        write-guard.ts      外部 owner fail-closed 闸门
+        client/index.js     assistant-actions slot 按钮
+      scripts/              check-all + 4 套检查
 
 最小 package manifest 概念：
 
@@ -52,7 +44,9 @@ Function plugin 的 Loader exports 按官方规范导出 name、inject（需要�
 
 ## Cordis seams
 
-### Admission guard
+### Admission guard（P1 已删除）
+
+> 本节保留为历史记录。P1 起本插件不再注册 `tools/post-execute`；工具结果入口压缩由 dsh-plugin-save-token 唯一负责。
 
 使用 agent scope 的 tools/post-execute waterfall。先 await next()；尊重前序 block/accept；只修改 waterfall 明确允许修改的 value/content 字段；不直接修改 exec 对象，不 append session event；异常时返回原决策；子派发工具行为需核对 includeNested 与真实 event shape。
 
@@ -67,7 +61,9 @@ Function plugin 的 Loader exports 按官方规范导出 name、inject（需要�
       return replacement ? { ...decision, value: replacement } : decision
     })
 
-### Guarded service
+### Guarded service（P1 已删除）
+
+> 本节保留为历史记录。P1 起 `src/pruner.ts`、`src/registry.ts` 与 `./pruner` 子路径导出、`packages/pruner-shim` 全部删除；`toolResultPruner` 的 owner 唯一性由 [08-plugin-coordination.md](08-plugin-coordination.md) 记录，本插件不再争用该服务。
 
 dsh-compaction-basic 从 toolResultPruner 读取服务。官方 cache-safe-tool-result 参考实现采用同 scope service replacement：
 
@@ -105,26 +101,17 @@ Bundle 基础形态：package.json 声明 dsh.bundle.patch；cordis.patch.yml �
 以下是当前 `src/index.ts` 入口实际接受的配置字段，不包含尚未实现的规划项：
 
 ```yaml
-admission:
-  enabled: false # save-token owns this seam in the audited co-install profile
-  thresholdChars: 8192
-  headChars: 4096
-  tailChars: 1024
-  toolBudgets:
-    grep: { thresholdChars: 4096, headChars: 2048, tailChars: 512 }
-    read: { thresholdChars: 24576, headChars: 16384, tailChars: 2048 }
-
 manual:
-  contextAuthority: unknown
+  contextAuthority: unknown # unknown | billion-context | dsh-surface
 ```
 
-`manual.contextAuthority` 只接受 `unknown`、`billion-context`、`dsh-surface`。默认 `unknown` 时只允许预览，不允许提交；只有运维人员确认 Billion Context 对当前 profile/session 未接管 provider context 后，才可显式设置 `dsh-surface`。运行时正证据仍优先于该声明，且 `--force` 不能绕过保护。
+P1 之后 `admission`、`provider` 两个配置组已从 Config 与 patch 中删除。
 
-M2 仅在 save-token 缺席且用户显式选择 Context Editor 为唯一 admission writer 时设为 true。Live compact owner、token meter provenance、audit retention 等其余选项属于后续配置设计，不应写入当前 patch，直到对应 Config schema 和代码实现落地。
+`manual.contextAuthority` 只接受 `unknown`、`billion-context`、`dsh-surface`。默认 `unknown` 时一律拒绝写入；只有运维人员确认 Billion Context 对当前 profile/session 未接管 provider context 后，才可显式设置 `dsh-surface`。该声明只是门禁的一部分：运行时正证据（idle、lineage、边界可分割）仍优先，且没有 `--force` 绕过路径。
 
 ## UI 与命令
 
-M5 的命令入口是 `/context-prune`。Web Client half 在 `conversation.chat.assistant-actions` slot 注册“手动裁剪”动作；在 DSH 0.2.2-rc.5 的已完成回合尾部，该 slot 位于原生 Branch 操作前，与 Branch 按钮同组。点击时通过 Remote Commands 执行 Host 预览命令，确认后只提交 `/context-prune apply <revision> all`，不携带 `--force`。具体交互和验证边界见 [09-manual-prune-button.md](09-manual-prune-button.md)。
+唯一入口是 `/context-prune truncate-message <assistantMessageId>`。Web Client half 在 `conversation.chat.assistant-actions` slot 注册剪刀按钮；在 DSH 0.2.2-rc.5 的已完成回合尾部，该 slot 位于原生 Branch 操作前，与 Branch 按钮同组。点击即选择一个边界，通过 Remote Commands 直接提交上述命令——没有 preview/apply 两段式，没有二次确认，也没有 `--force`。具体交互与验证边界见 [09-manual-prune-button.md](09-manual-prune-button.md)。
 
 Client 使用 DSH 的 Client Module Loader 与公开 Slot/Remote API；不进行 DOM 注入，不直接写 Session event，也不复制 planner/pruner。若目标运行时没有该 slot 或 Remote Commands capability，Client action 无法正常工作，应在对应 DSH 版本重新验证，而不能退回私有 DOM hack。
 
@@ -134,8 +121,8 @@ Client 使用 DSH 的 Client Module Loader 与公开 Slot/Remote API；不进行
 
 ## 与外部插件共装（必读）
 
-- 安装 `dsh-plugin-save-token` 时将 `admission.enabled: false`；本插件 M2 只作为缺少专用准入压缩器时的 opt-in fallback。
-- `dsh-live-compact` 已提供 compaction/pruner 能力时，不安装本项目 `dsh-context-editor/pruner` shim，不与其争用 `toolResultPruner`。
+- 工具结果入口压缩归 `dsh-plugin-save-token`；本插件不注册 `tools/post-execute`，没有 admission 配置项。
+- `toolResultPruner` 归 `dsh-live-compact`（或宿主内置实现）；本项目已删除 pruner 实现、`./pruner` 子路径导出与 `packages/pruner-shim`，不再争用该服务。
 - Billion Context active 时，禁止用本地 surface token 估算冒充 provider 输入量；provider 指标从其 ACP/status 读取。缺少 provider↔surface 映射时禁用 M5 写操作及 `--force`。
 - IoT owns thinking rewrite；本项目不重新处理 reasoning block。
 - 不以 package 安装、bundle row 或 marker 字符串作为运行中 owner 的充分证据。

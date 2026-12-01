@@ -2,17 +2,14 @@
 import { spawnSync } from 'node:child_process'
 
 const scripts = [
-  'scripts/m1-smoke.mts',
-  'scripts/m2-admission-test.mts',
-  'scripts/m3-replace-probe.mts',
-  'scripts/m3-pruner-test.mts',
-  'scripts/m5-prune-command-test.mts',
-  'scripts/m6-outline-test.mts',
-  'scripts/m7-provider-status-test.mts',
-  'scripts/wiring-test.mts',
-  'scripts/manual-prune-ui-test.mts',
-  'scripts/manual-truncate-test.mts',
+  // Writer contract: in-place suffix replacement, idempotence, boundary refusal.
+  'scripts/cut-writer-test.mts',
+  // Safety contract: lineage/size/time limits, atomic idle gate, command refusals.
   'scripts/turn-cut-safety-test.mts',
+  // Real Session surface: replacement semantics against the vendored session code.
+  'scripts/session-replace-probe.mts',
+  // Real loader: bare-name import from a profile root, activation, late services.
+  'scripts/wiring-test.mts',
 ]
 
 let failed = 0

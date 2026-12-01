@@ -5,7 +5,7 @@
  * currently owns the provider-visible conversation. A profile-level attestation
  * is therefore required; positive runtime evidence always overrides it.
  */
-import type { PrunableSession } from './session-view.ts'
+import type { CutSession } from './surface.ts'
 
 export type ManualContextAuthority = 'unknown' | 'dsh-surface' | 'billion-context'
 
@@ -20,7 +20,7 @@ function hasValue(value: string | undefined): boolean {
 /** Return a reason when M5 must not write, or undefined when explicitly allowed. */
 export function manualWriteBlockReason(
   authority: ManualContextAuthority = 'unknown',
-  session?: Pick<PrunableSession, 'log'>,
+  session?: Pick<CutSession, 'log'>,
   env: RuntimeEnv = process.env,
 ): string | undefined {
   if (hasValue(env.BILLION_CONTEXT_PROXY)) {

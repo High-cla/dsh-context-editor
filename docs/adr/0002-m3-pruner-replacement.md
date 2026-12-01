@@ -1,6 +1,7 @@
 # ADR 0002 — M3 接管 `toolResultPruner` 的方式
 
-- 状态：已接受（2026-12-01，DSH `0.2.2-rc.5`）
+- 状态：**已废弃**（2026-12-01，P1）。`src/pruner.ts`、`src/registry.ts`、`./pruner` 子路径导出与 `packages/pruner-shim/` 已删除；`toolResultPruner` 不再由本插件提供或争用。本文仅作历史决策记录。
+- 原状态：已接受（2026-12-01，DSH `0.2.2-rc.5`）
 - 关联：`docs/06-runtime-recon.md` §3.3/§3.4、`docs/07-handoff.md` §5.3、`docs/adr/0001-compaction-ownership.md`
 
 ## 背景

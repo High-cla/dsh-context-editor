@@ -1,21 +1,32 @@
 /**
- * The minimal session surface shared by the planner and the pruner, plus the
- * cheap content fingerprints both need for change detection.
+ * Minimal Session surface for the manual turn cut.
  *
- * Kept in its own module so `planner.ts` and `pruner.ts` never import each other.
+ * Only what a cut needs: the current surface node list, message projection,
+ * one code-point measure and a revision fingerprint. The M2/M3 pipeline that
+ * used to share these helpers is gone (docs/10-follow-up-roadmap.md P1), so this
+ * module has no dependency on truncation, delivery boundaries or token meters.
  */
 import { createHash } from 'node:crypto'
 import { isAbsolute } from 'node:path'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
-import { deliveredBoundary } from './delivery.ts'
 
-/** Minimal session surface the planner reads and the pruner writes through. */
-export interface PrunableSession {
+/** The slice of a Session this feature reads, plus the one append it writes. */
+export interface CutSession {
   readonly log: readonly { readonly seq: number; readonly type: string; readonly data?: unknown }[]
   readonly surface: { readonly nodes: readonly number[] }
+  readonly header?: { readonly cwd?: string }
   eventAt(seq: number): any
   deriveEventMessage(event: unknown): any
   append(type: string, data: unknown, options?: unknown): { seq: number }
+}
+
+/** Count Unicode code points across text blocks; non-text blocks cost zero. */
+export function measureContent(blocks: readonly ContentBlock[]): number {
+  let n = 0
+  for (const block of blocks) {
+    if (block.type === 'text') for (const _ of block.text) n += 1
+  }
+  return n
 }
 
 /** Stable fingerprint of one content payload; block order and types included. */
@@ -33,13 +44,10 @@ export function contentFingerprint(blocks: readonly ContentBlock[]): string {
  * Revision token for the model-visible surface.
  *
  * Walks `surface.nodes` in surface order — replacement seqs are not monotonic,
- * so sorting by seq would miss reordering — and folds in every message payload.
- * The delivery boundary is folded in as well: dispatch alone (a new
- * `request/header`) moves nodes from "safe to rewrite" to "delivered", which
- * invalidates a preview even though the surface content is unchanged.
+ * so sorting by seq would miss reordering.
+ * @param session - session to fingerprint; never mutated.
  */
-export function surfaceRevision(session: PrunableSession): string {
-  const boundary = deliveredBoundary(session)
+export function surfaceRevision(session: CutSession): string {
   const hash = createHash('sha256')
   for (const seq of session.surface.nodes) {
     hash.update(String(seq)).update(':')
@@ -51,14 +59,12 @@ export function surfaceRevision(session: PrunableSession): string {
     }
     hash.update('\u0001')
   }
-  hash.update('|').update(String(boundary.seq)).update(boundary.unknown ? '?' : '!')
-  return hash.digest('hex').slice(0, 12)
+  return hash.digest('hex').slice(0, 16)
 }
 
 /**
- * The session's creation directory, when the store recorded one. `dsh-session`
- * validates it as an absolute path, so a caller may resolve against it directly;
- * a missing or unusable value falls back to the caller's own default.
+ * The session's creation directory, when the store recorded one.
+ * @param session - session header source.
  */
 export function sessionCwd(session: { readonly header?: { readonly cwd?: string } }): string | undefined {
   const cwd = session.header?.cwd

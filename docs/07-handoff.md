@@ -5,18 +5,19 @@
 
 ## 1. 当前进度
 
-| 里程碑 | 状态 | 产物 |
+**单职责现状（P1，2026-12-01）**：本插件只剩「用户点击的 turn 尾部原地截断」。M1–M3、M6、M7、M8 的实现与脚本已在 P1 删除，相关行保留为历史记录。
+
+| 项 | 状态 | 产物 |
 |---|---|---|
-| M0 Runtime Reconnaissance | ✅ 完成 | `docs/06-runtime-recon.md`（含路径:行号证据表） |
-| M1 Read-only Inspector | ✅ 完成 | `src/inspector.ts` + `scripts/m1-smoke.mts` |
-| M2 Admission Guard | ✅ 逻辑完成 | `src/truncate.ts`、`src/admission.ts`、`scripts/m2-admission-test.mts`（20 项断言全过） |
-| M2 插件 wiring | ✅ 完成（2026-12-01 真实装载） | `src/index.ts`、`cordis.patch.yml`、`scripts/wiring-test.mts` |
-| M3 Guarded toolResultPruner | ✅ 完成（逻辑 + profile 接线实测，2026-12-01） | `src/pruner.ts`、`src/delivery.ts`、`scripts/m3-pruner-test.mts`（14 项断言） |
-| M4 Live Compact | ⬜ 未开始 | 前置裁决见 `docs/adr/0001-compaction-ownership.md`（建议：暂不接管） |
-| M5 Manual Prune Command / UI | ✅ 命令 + 回合尾部原地截断按钮（2026-12-01） | `src/prune-command.ts`、`src/truncate-session.ts`、`src/client/index.js`、`scripts/manual-truncate-test.mts` |
-| M6 Memory distillation | ⏸ 暂缓（协同审计后改口径） | `src/outline.ts` 已落地（`/context-prune outline`） |
-| M7 Provider context status | ✅ 完成（2026-12-01） | `src/provider-status.ts`、`/context-prune provider`、`scripts/m7-provider-status-test.mts`（21 断言） |
-| M8 多插件协同守卫 | ✅ 完成（2026-12-01） | `src/external.ts`、`mountPruner` 单 owner + opt-in、`scripts/joint-acceptance.mts` |
+| 主功能（turn 尾部截断） | ✅ P0 完成，P1 单一职责化 | `src/truncate-session.ts`、`src/client/index.js` |
+| Host 命令 `/context-prune truncate-message` | ✅ | `src/turn-cut-command.ts` |
+| 原子 idle gate | ✅ | `src/turn-cut-gate.ts` |
+| 最小 surface 抽象 | ✅ | `src/surface.ts` |
+| 外部 owner 闸门 | ✅ | `src/write-guard.ts` |
+| 插件入口 | ✅ 只 inject `commands` | `src/index.ts` |
+| M1 Inspector / M2 Admission / M3 Pruner / M6 Outline / M7 Provider / M8 协同守卫 | 🗑 P1 已删除 | 见 §3 底部的删除清单 |
+| M4 Live Compact | ⬜ 不做 | `docs/adr/0001-compaction-ownership.md` |
+| P0 第 5 项（真实 Web profile 端到端） | ⬜ 待人工验证 | 需重启 GUI 后点击按钮 |
 
 ## 2. 一条命令验证现状
 
@@ -24,67 +25,54 @@
 cd /d/git/dsh-context-editor && node scripts/check-all.mts
 ```
 
-期望输出：
+2026-12-01 实跑（exit 0）：
 
 ```text
-PASS scripts/m1-smoke.mts   ... log length before/after inspect: 6 6 READ-ONLY OK
-PASS scripts/m2-admission-test.mts  ... M2 ALL PASS
-PASS scripts/m3-replace-probe.mts  ... REPLACE SEMANTICS OK
-PASS scripts/m3-pruner-test.mts  ... M3 ALL PASS
-PASS scripts/m5-prune-command-test.mts  ... M5 ALL PASS
-PASS scripts/wiring-test.mts  ... WIRING OK
+PASS scripts/cut-writer-test.mts           MANUAL TURN TRUNCATION CONTRACT OK
+PASS scripts/turn-cut-safety-test.mts      MANUAL TURN TRUNCATION SAFETY OK
+PASS scripts/session-replace-probe.mts     REPLACE SEMANTICS OK
+PASS scripts/wiring-test.mts               WIRING OK
 ALL CHECKS PASS
 ```
 
-```bash
-# 可选：profile 侧接线（会写 profile 的 node_modules junction，幂等；之后只读校验）
-cd /d/git/dsh-context-editor && node scripts/link-shim.mts && node scripts/verify-profile.mts
-```
-
-期望输出 `PROFILE WIRING OK`（含 `guarded === true` 与 config 透传两条断言）。
-
-三个脚本都**直接驱动真实安装的 DSH 包**（绝对 file URL 指向
+四套脚本都**直接驱动真实安装的 DSH 包**（`scripts/wiring-test.mts` 用绝对 file URL 指向
 `C:/Users/11/AppData/Roaming/npm/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/*`），
 不依赖本仓库 `node_modules`，因此 clone 后即可跑。
+
+profile 侧接线（P1 起没有 shim，只需 junction）：
+
+```bash
+cd /d/git/dsh-context-editor && node scripts/wiring-test.mts   # 装载证据
+```
 
 ## 3. 文件清单
 
 | 文件 | 作用 |
 |---|---|
-| `src/inspector.ts` | M1 只读 surface 枚举（codepoint 计量、tool/call 配对、preview） |
-| `src/truncate.ts` | M2 纯函数截断（surrogate-safe、marker 恰好一次、rich block 保序） |
-| `src/admission.ts` | M2 waterfall 决策（`admitResult`，纯函数、可单测） |
-| `src/delivery.ts` | 交付边界分类（`deliveredBoundary`：log-only 推导 delivered/unknown） |
-| `src/pruner.ts` | M3 受守卫的 `toolResultPruner` 服务（替换内置实现，子路径导出 `./pruner`） |
-| `src/index.ts` | cordis 插件入口：`name/inject/apply`，注册 `/context-inspect`、`/context-prune` + `tools/post-execute` |
-| `src/session-view.ts` | 共享 session 视图 + `surfaceRevision`（surface 顺序 + 交付边界） |
-| `src/planner.ts` | M5 纯规划：候选表、状态分类、`resolveSelection` |
-| `src/prune-command.ts` | `/context-prune` 的解析、渲染与提交（revision CAS、`--force`、`provider` 子命令） |
-| `src/external.ts` | 外部 pointer 识别（save-token spill/expand、`[±N chars]`、live-compact）→ 任何层都不改写 |
-| `src/provider-status.ts` | M7 provider 侧上下文读数：探测 `/__bili/status`，取不到即 `unknown`（绝不回落到本地值） |
-| `src/write-guard.ts` | M5 的 fail-closed 所有权闸门（`ManualContextAuthority` + Billion Context 正证据检测） |
-| `cordis.patch.yml` | bundle patch（`insert` 一条 `context-editor`，含 admission 配置） |
-| `scripts/check-all.mts` | 一键跑全部检查 |
-| `scripts/m1-smoke.mts` | M1 只读证据（log length 前后一致） |
-| `scripts/m2-admission-test.mts` | M2 20 项断言 |
-| `scripts/m3-replace-probe.mts` | surface replacement 语义证据（M3/M5 契约） |
-| `scripts/m3-pruner-test.mts` | M3 行为证据：交付节点不动、未交付节点换序、影子计价、幂等、unknown 关闸 |
-| `scripts/m5-prune-command-test.mts` | M5 证据：规划/选择/revision CAS/force/refused/命令层错误分支 |
-| `scripts/m6-outline-test.mts` | M6 证据：ast-grep 大纲、语言简写、`baseDir`/session cwd 解析 |
-| `scripts/m7-provider-status-test.mts` | M7 证据：端点发现顺序、payload 字段收集、404/抛错/无字段 → `unknown` |
-| `scripts/wiring-test.mts` | M2 wiring 装载证据：`boot()` 按裸名 import 本包并注册 `/context-inspect`；第三场景验证薄壳按内置包名命中 |
-| `packages/pruner-shim/` | 薄壳包：以内置包名对外提供 pruner（一行 re-export 到 `src/pruner.ts`） |
-| `scripts/link-shim.mts` | 建立/修复 profile 的 node_modules junction（幂等，`pnpm install` 后重跑） |
-| `scripts/verify-profile.mts` | profile 侧接线证据（只读）：解析 + unwrap 形状 + 依赖延迟到达 + `guarded === true` |
-| `scripts/fixtures/bare-apply-plugin.ts` | 反面样本：`default` 为裸 `apply` → loader unwrap 后 `inject` 丢失 |
-| `docs/06-runtime-recon.md` | M0 证据报告（**必读**） |
-| `docs/adr/0001-compaction-ownership.md` | M4 与 `dsh-live-compact` 的归属裁决 |
-| `docs/adr/0002-m3-pruner-replacement.md` | M3「替换而非包裹」的决策与守卫语义 |
-| `docs/adr/0003-m5-command-form.md` | M5 先命令后面板、revision 语义、force 语义 |
-| `docs/adr/0004-plugin-coordination.md` | 多插件单写入者：能力归属与 stand-down 规则 |
-| `docs/08-plugin-coordination.md` | 与 four 个外部插件的能力边界与联合验收清单 |
+| `src/index.ts` | 插件入口：`name/inject(['commands'])/apply`，只注册一个命令 |
+| `src/turn-cut-command.ts` | `/context-prune truncate-message <assistantMessageId>`：用法、闸门、gate、回执渲染 |
+| `src/turn-cut-gate.ts` | `runIdleWriteGate`：status → inbox → `runMaintenance` 原子 claim |
+| `src/truncate-session.ts` | `truncateContextAfterMessage`：边界定位、lineage、`CutLimits`、原地替换、`operationId`、`alreadyCut` |
+| `src/surface.ts` | `CutSession` / `measureContent` / `contentFingerprint` / `surfaceRevision` / `sessionCwd` |
+| `src/write-guard.ts` | `manual.contextAuthority` fail-closed 闸门 |
+| `src/client/index.js` | `conversation.chat.assistant-actions` 剪刀按钮（lazy-CJS，remote.commands） |
+| `cordis.patch.yml` | bundle patch：只含 `manual.contextAuthority: unknown` |
+| `scripts/check-all.mts` | 一键跑 4 套检查 |
+| `scripts/cut-writer-test.mts` | 写入契约：前缀保留、replacement 形状、幂等、跨边界拒绝、未知 id |
+| `scripts/turn-cut-safety-test.mts` | 限界 + 回执 + 命令拒绝分支 + gate 四步 |
+| `scripts/session-replace-probe.mts` | 真实 `Session`/`llm` 的 replacement 语义 |
+| `scripts/wiring-test.mts` | 真实 loader 按裸包名装载、命令注册/注销、依赖延迟到达、unwrap 形状 |
+| `scripts/fixtures/bare-apply-plugin.ts` | 反面样本：裸 `apply` 默认导出 → unwrap 后丢 `inject` |
+| `docs/06-runtime-recon.md` | M0 证据报告（历史，**仍必读**） |
+| `docs/08-plugin-coordination.md` + `docs/adr/0004` | 多插件单写入者与能力归属 |
+| `docs/adr/0001` | M4 归属裁决（不接管 `ctx.compaction`） |
+
+**P1 删除清单**（依据逐文件引用图，不是文件名猜测）：`src/admission.ts`、`src/condense.ts`、`src/external.ts`、`src/admission-stats.ts`、`src/planner.ts`、`src/pruner.ts`、`src/prune-command.ts`、`src/registry.ts`、`src/delivery.ts`、`src/session-view.ts`、`src/truncate.ts`、`src/inspector.ts`、`src/outline.ts`、`src/provider-status.ts`、`packages/pruner-shim/`、`scripts/{joint-acceptance,link-shim,m1-smoke,m2-admission-test,m3-pruner-test,m5-prune-command-test,m6-outline-test,m7-provider-status-test,manual-prune-ui-test,recon-smoke,verify-profile}.mts`。
+`scripts/m3-replace-probe.mts` → `scripts/session-replace-probe.mts`；`scripts/manual-truncate-test.mts` → `scripts/cut-writer-test.mts`。
 
 ## 4. 已锁定硬约束（写代码前必看）
+
+> P1 之后仍生效的是：1–4（surface replacement 语义）、7（`default` 必须带 `inject`）、8（三值交付状态的口径沿用到 gate 的 fail-closed 精神）。5、6、12、13 描述的是已删除的 admission/pruner 模块，保留作为历史依据。
 
 1. **`tool/result` 的 surface replacement 只能改 `content`** —— 必须
    `freezeMessage({ ...originalMessage, content })` 保留 `id`/`source`。

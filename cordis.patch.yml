@@ -3,22 +3,15 @@
 # Installed into a profile through package.json "dsh.bundle.patch".
 # Load with: dsh plugin --profile <name> add <path-or-package>
 #
-# The plugin is a plain cordis plugin (export function apply + inject).
+# The plugin is a plain cordis plugin (export function apply + inject). It exposes
+# one command, /context-prune truncate-message <assistantMessageId>, driven by the
+# Assistant action in src/client/index.js.
 - insert:
     - id: context-editor
       name: dsh-context-editor
       config:
-        # M2 — bound tool results before they enter the surface.
-        admission:
-          enabled: false # save-token owns admission in the audited co-install profile; enable only as a standalone fallback
-          thresholdChars: 8192
-          headChars: 4096
-          tailChars: 1024
-          # Per-tool overrides. Search output is cheap to re-read, so it is
-          # bounded more aggressively than build/test logs.
-          toolBudgets:
-            grep: { thresholdChars: 4096, headChars: 2048, tailChars: 512 }
-            read: { thresholdChars: 24576, headChars: 16384, tailChars: 2048 }
-        # M5 writes fail closed until DSH surface ownership is explicitly verified.
+        # Writes fail closed until this profile attests that the plugin owns the
+        # DSH model-visible surface. Set to `attested` only after verifying that no
+        # other plugin rewrites the same surface suffix (docs/08-plugin-coordination.md).
         manual:
           contextAuthority: unknown

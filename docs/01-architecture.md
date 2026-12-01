@@ -1,5 +1,7 @@
 # 01. 产品与架构设计
 
+> 本文描述的是**历史设计方案**（admission fallback、surface inspector、自动裁剪矩阵）。P1 之后实现的唯一能力是「用户点击的 turn 尾部原地截断」，见 [10-follow-up-roadmap.md](10-follow-up-roadmap.md) 与 [05-implementation-and-tests.md](05-implementation-and-tests.md)。
+
 ## 产品定位
 
 dsh-context-editor 是 DSH 的上下文治理层，不是替代官方 compaction 的摘要器，也不是对 append-only 日志做物理删除的数据库工具。

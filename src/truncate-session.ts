@@ -11,9 +11,8 @@
  * injectable so tests can prove each refusal without building a huge log.
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { surfaceRevision } from './session-view.ts'
-import { measureContent } from './truncate.ts'
-import type { PrunableSession } from './session-view.ts'
+import { measureContent, surfaceRevision } from './surface.ts'
+import type { CutSession } from './surface.ts'
 
 interface LogRecord {
   readonly seq: number
@@ -82,7 +81,7 @@ function checkDeadline(deadline: number, maxElapsedMs: number): void {
  * are appended to the log while their surface positions remain earlier.
  */
 function sourceRoots(
-  session: PrunableSession,
+  session: CutSession,
   seq: number,
   memo: Map<number, readonly number[]>,
   visiting: Set<number>,
@@ -136,7 +135,7 @@ function sourceRoots(
 }
 
 /** Whether a suffix node is the empty tombstone an earlier cut wrote. */
-function isCutTombstone(session: PrunableSession, seq: number): boolean {
+function isCutTombstone(session: CutSession, seq: number): boolean {
   const event = session.eventAt(seq) as RuntimeEvent | undefined
   if (event === undefined) return false
   if (event.type !== 'system/message' && event.type !== 'developer/message') return false
@@ -155,7 +154,7 @@ function isCutTombstone(session: PrunableSession, seq: number): boolean {
  * @param overrides - bounded-resource overrides for tests.
  */
 export function truncateContextAfterMessage(
-  session: PrunableSession,
+  session: CutSession,
   messageId: string,
   overrides: Partial<CutLimits> = {},
 ): TruncateContextResult {

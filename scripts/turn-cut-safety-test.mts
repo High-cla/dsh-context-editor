@@ -1,7 +1,7 @@
 // P0 safety contract: atomic idle gate, lineage limits and an operation receipt.
 import assert from 'node:assert/strict'
 import { truncateContextAfterMessage } from '../src/truncate-session.ts'
-import { createPruneCommand } from '../src/prune-command.ts'
+import { createCutCommand } from '../src/turn-cut-command.ts'
 import { pendingInboxCount, runIdleWriteGate } from '../src/turn-cut-gate.ts'
 
 function makeSession() {
@@ -117,7 +117,7 @@ const gateSession = (() => {
 const invocation = { agent: { session: gateSession.session }, rawInput: 'truncate-message a4' }
 
 {
-  const command = createPruneCommand({ resolvePruner: () => undefined })
+  const command = createCutCommand({})
   const result = await command.handler(invocation as never)
   assert.equal(result.kind, 'error')
   assert.match(result.text, /cannot prove/, 'a missing host gate fails closed')
@@ -125,8 +125,7 @@ const invocation = { agent: { session: gateSession.session }, rawInput: 'truncat
 }
 
 {
-  const command = createPruneCommand({
-    resolvePruner: () => undefined,
+  const command = createCutCommand({
     runIdleWrite: () => { throw new Error('agent is driving a turn') },
   })
   const result = await command.handler(invocation as never)
@@ -136,8 +135,7 @@ const invocation = { agent: { session: gateSession.session }, rawInput: 'truncat
 }
 
 {
-  const command = createPruneCommand({
-    resolvePruner: () => undefined,
+  const command = createCutCommand({
     runIdleWrite: async (_agent, task) => {
       const controller = new AbortController()
       controller.abort()
@@ -151,8 +149,7 @@ const invocation = { agent: { session: gateSession.session }, rawInput: 'truncat
 }
 
 {
-  const command = createPruneCommand({
-    resolvePruner: () => undefined,
+  const command = createCutCommand({
     runIdleWrite: async (_agent, task) => await task(new AbortController().signal),
   })
   const result = await command.handler(invocation as never)

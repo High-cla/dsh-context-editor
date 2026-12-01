@@ -47,7 +47,7 @@
 - 第 3 项已落地。`truncateContextAfterMessage(session, messageId, limits?)` 增加 `maxLineageDepth 32` / `maxSurfaceNodes 20000` / `maxElapsedMs 750`（可注入；测试用 3 / 10 / 0 分别证明拒绝且零写入）。
 - 第 4 项已落地。结果携带 `operationId`（sha256 前 16 位，绑定 messageId、`turn/end` seq、assistant seq、节点数、写入前 `surfaceRevision` 与 replacement seq）；重复点击由「后缀全是空 tombstone」判为 `alreadyCut`，不再追加第二个 replacement。
 - 第 5 项未完成。真实 DSH Web profile 端到端（按钮位置、provider 请求不含 suffix、transcript 与 append-only log 仍在）需重启 GUI 后人工验证。
-- 证据：`scripts/turn-cut-safety-test.mts`（6 组场景，含 gate 自身）与 `scripts/manual-truncate-test.mts`；`node scripts/check-all.mts` → 11 套全绿。
+- 证据：`scripts/turn-cut-safety-test.mts`（6 组场景，含 gate 自身）与 `scripts/cut-writer-test.mts`（原 `manual-truncate-test.mts`）；P1 后 `node scripts/check-all.mts` → 4 套全绿。
 
 ### P1 — 收敛代码职责，清理历史功能
 
@@ -58,6 +58,14 @@
 - 主入口只负责注册一个 turn-tail action 和最小 Host command/service；边界解析、surface 写入、安全 gate、回执、缓存策略、外部只读 adapter 分层。
 - 清理不再需要的依赖、配置项、脚本和 README 声明；文档区分“当前分支已有能力”和“路线图目标”。
 - UI 维持单击边界语义，不增加第二次确认；成功、拒绝、延迟都必须返回明确状态。
+
+**实现状态（2026-12-01，本地提交）：**
+
+- 已删除自动 Admission 路径：`src/index.ts` 不再注册 `tools/post-execute`，`admission`/`provider` 配置组与 `src/admission.ts`、`src/condense.ts`、`src/external.ts`、`src/admission-stats.ts` 一并移除；`inject` 收敛为 `['commands']`。
+- 已拆除普通 tool-result 的 preview/apply、pruner shim、outline、inspector、provider 读数：按引用图删除 `src/{planner,pruner,prune-command,registry,delivery,session-view,truncate,inspector,outline,provider-status}.ts`、`packages/pruner-shim/`，并移除 `package.json` 的 `./pruner` 导出与 `@deepseek-ai/dsh-compaction`、`@deepseek-ai/dsh-token-meter` 两个 peer 依赖。
+- 主入口只注册一个命令 `/context-prune truncate-message`；分层为 `turn-cut-command`（命令面）→ `turn-cut-gate`（安全门）→ `truncate-session`（边界/lineage/写入/回执）→ `surface`（最小视图）、`write-guard`（外部 owner）。
+- 脚本收敛为 4 套：`cut-writer-test`、`turn-cut-safety-test`、`session-replace-probe`、`wiring-test`；`docs/03`、`docs/05`、`docs/07`、`README.md` 已区分「当前能力」与「历史方案」，ADR 0002/0003 标记为已废弃。
+- 待办：P0 第 5 项（真实 Web profile 端到端）仍未执行，需重启 GUI 人工点击验证。
 
 **P1 验收：** 插件不再监听工具结果入口、不再自动改写任何消息；不存在第二套 compaction/摘要器；主入口依赖图只覆盖按钮、Host 截断、安全与 cache accounting。
 

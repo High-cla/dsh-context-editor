@@ -1,6 +1,7 @@
 # ADR 0003 — M5 手动裁剪：先做命令，不做 Web 面板
 
-- 状态：已采纳（2026-12-01）
+- 状态：**部分废弃**（2026-12-01，P1）。`/context-prune` 只剩 `truncate-message <assistantMessageId>`；preview / `apply <revision>` / `--force` / `provider` / `outline` 子命令已随模块删除。「先命令后 UI」「单击即确认边界」两条结论仍有效。
+- 原状态：已采纳（2026-12-01）
 - 关联：`docs/05-implementation-and-tests.md` M5、`docs/06-runtime-recon.md` §3.3–§3.6、ADR 0002
 
 ## 背景
