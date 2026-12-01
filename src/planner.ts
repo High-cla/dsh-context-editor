@@ -17,7 +17,7 @@ export interface PlannerDeps {
 }
 
 /** Why a candidate is or is not offered for pruning. */
-export type CandidateState = 'eligible' | 'within-budget' | 'no-removable-span' | 'not-smaller' | 'unreadable'
+export type CandidateState = 'eligible' | 'within-budget' | 'no-removable-span' | 'not-smaller' | 'unreadable' | 'protected-external'
 
 /** One `tool/result` node in the model-visible surface. */
 export interface PruneCandidate {
@@ -47,7 +47,7 @@ export interface PrunePlan {
 }
 
 /** Map `tool/call` events to tool names; `tool/call` is log-only, never in the surface. */
-function toolNameByCall(session: PrunableSession): Map<string, string> {
+export function toolNameByCall(session: PrunableSession): Map<string, string> {
   const names = new Map<string, string>()
   for (const event of session.log) {
     if (event.type !== 'tool/call') continue
@@ -66,6 +66,12 @@ function toolNameByCall(session: PrunableSession): Map<string, string> {
  * @param config - resolved pruning budget.
  * @returns the plan, including candidates that will not be offered and why.
  */
+/** save-token expansion outputs and spill markers are externally owned and must not be truncated. */
+export function isSaveTokenOwnedResult(toolName: string, blocks: readonly { readonly type: string; readonly text?: string }[]): boolean {
+  if (toolName.trim().toLowerCase() === 'save_token_expand') return true
+  return blocks.some((block) => block.type === 'text' && typeof block.text === 'string' && /\\[save-token #[^\\]\\r\\n]+\\]/.test(block.text))
+}
+
 export function planPrune(session: PrunableSession, deps: PlannerDeps, config: TruncateConfig): PrunePlan {
   const boundary = deliveredBoundary(session)
   const toolNames = toolNameByCall(session)
@@ -91,8 +97,10 @@ export function planPrune(session: PrunableSession, deps: PlannerDeps, config: T
     const chars = measureContent(blocks)
     surfaceChars += chars
     const callId = typeof message?.source?.callId === 'string' ? message.source.callId : ''
-    const outcome = truncateContent(blocks, config)
-    const state: CandidateState = outcome.kind === 'truncated' ? 'eligible' : outcome.reason
+    const tool = toolNames.get(callId) ?? '?'
+    const protectedExternal = isSaveTokenOwnedResult(tool, blocks)
+    const outcome = protectedExternal ? undefined : truncateContent(blocks, config)
+    const state: CandidateState = protectedExternal ? 'protected-external' : outcome!.kind === 'truncated' ? 'eligible' : outcome!.reason
     const tokens = deps.estimateMessage(message)
     if (state === 'eligible') {
       eligibleCount += 1
@@ -102,7 +110,7 @@ export function planPrune(session: PrunableSession, deps: PlannerDeps, config: T
     candidates.push({
       index: candidates.length + 1,
       seq,
-      tool: toolNames.get(callId) ?? '?',
+      tool,
       callId,
       chars,
       tokens,
