@@ -2,7 +2,7 @@
 
 面向 DeepSeek Harness（DSH）的单一 Session 请求侧上下文截断插件。
 
-当前版本：`0.3.0-rc.2`（package 仍为 private）。当前能力与运行边界以本文、[实施现状与测试](docs/05-implementation-and-tests.md)、[手动截断语义](docs/09-manual-prune-button.md) 和 [发布验收](docs/11-release-acceptance.md) 为准。
+当前版本：`0.3.0-rc.2`（package 仍为 private）。当前能力与运行边界以本文、[实施现状与测试](docs/05-implementation-and-tests.md)、[手动截断语义](docs/09-manual-prune-button.md) 和 [发布验收](docs/11-release-acceptance.md) 为准；未来分阶段工作见[后续开发路线图](docs/12-follow-up-development-roadmap.md)。
 
 ## 当前能力
 
@@ -55,3 +55,4 @@ node scripts/session-log-repair.mts <session.v4.jsonl.zstd> [--apply]
 - [实施现状与测试](docs/05-implementation-and-tests.md)
 - [手动截断语义与 V4 格式限制](docs/09-manual-prune-button.md)
 - [发布与运行验收](docs/11-release-acceptance.md)
+- [后续开发路线图（计划，尚未实施）](docs/12-follow-up-development-roadmap.md)
