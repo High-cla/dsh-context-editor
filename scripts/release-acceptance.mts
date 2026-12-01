@@ -1,4 +1,4 @@
-// Read-only release acceptance for the manual turn cut (docs/10, P4).
+// Read-only release acceptance for the current request-side manual turn cut (docs/11).
 //
 // Every row is PASS, FAIL, MANUAL or INFO. FAIL sets the exit code; MANUAL means
 // this machine cannot prove the row (missing CLI, missing profile), and it is
@@ -99,7 +99,7 @@ if (writes.length === 0) row('PASS', 'log stays closed', 'no session.append or s
 else row('FAIL', 'log stays closed', 'the cut must not write the log: ' + writes.join(', '))
 
 // 6. Documentation required by the release: button semantics, roadmap, acceptance.
-for (const doc of ['docs/09-manual-prune-button.md', 'docs/10-follow-up-roadmap.md', 'docs/11-release-acceptance.md']) {
+for (const doc of ['docs/05-implementation-and-tests.md', 'docs/09-manual-prune-button.md', 'docs/11-release-acceptance.md']) {
   row(existsSync(join(repo, doc)) ? 'PASS' : 'FAIL', 'documentation', doc)
 }
 

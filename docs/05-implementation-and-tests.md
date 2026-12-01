@@ -1,6 +1,6 @@
 # 05. 实施现状与测试
 
-> 更新：2026-12-01（DSH `0.2.2-rc.5`）。本文只描述**当前分支实际存在**的能力；阶段目标见 [10-follow-up-roadmap.md](10-follow-up-roadmap.md)，语义与格式证据见 [09-manual-prune-button.md](09-manual-prune-button.md)。
+> 更新：2026-12-01（DSH `0.2.2-rc.5`）。本文只描述**当前分支实际存在**的能力；发布门槛见 [11-release-acceptance.md](11-release-acceptance.md)，语义与格式证据见 [09-manual-prune-button.md](09-manual-prune-button.md)。
 
 ## 1. 当前代码结构
 
@@ -51,13 +51,12 @@ src/
 | `scripts/cut-store-test.mts` | 按 Session 往返、替换幂等、`clear`、损坏 JSON 容错、`DSH_HOME` 默认路径 |
 | `scripts/turn-cut-command-test.mts` | 回执字段（turn/保留/丢弃/未写日志/GUI 说明/cut point 路径/cache/bili/operation）、**零 append**、五类拒绝、filter 生效与持久化、`clear` |
 | `scripts/format-invariant-test.mts` | **格式事实**：花括号外替换被拒、合成 turn 撞号被拒、空 `system/message` 投影 `null` 而空 `user/message` 投影消息（安装版校验器实跑） |
-| `scripts/session-replace-probe.mts` | 真实 `Session` 的 surface replacement 语义（保留为格式研究工具） |
 | `scripts/wiring-test.mts` | 真实 `dsh-app-boot` 按裸包名装载 profile、命令注册与注销、依赖延迟到达、`unwrapExports` 保留 `inject` |
 | `scripts/billion-probe-test.mts` | bili 探测：proxy/native/absent/unknown、generation、文件不可读与坏 JSON |
 | `scripts/cost-model-test.mts` | warm/cold/unknown、部分覆盖、缓存读/写价差、clamp、confidence |
 | `scripts/release-acceptance.mts` | 只读发布检查：Node/DSH 版本、profile entry、第三方 owner 版本、无 admission、无 fork、**日志保持关闭**、文档与脚本齐全 |
 
-最新一次实跑（2026-12-01 23:0x）：九套全部 `PASS` → `ALL CHECKS PASS`；`release-acceptance` → `RELEASE ACCEPTANCE OK · 3 manual row(s)`。
+历史实跑记录（2026-12-01，清理前）：九套全部 `PASS` → `ALL CHECKS PASS`；`release-acceptance` → `RELEASE ACCEPTANCE OK · 3 manual row(s)`。本次清理移除了不再使用的 `session-replace-probe`，当前检查清单为八套；本次远程仓库清理未在目标 DSH/Windows 运行环境执行测试。
 
 ## 5. 集成验收
 

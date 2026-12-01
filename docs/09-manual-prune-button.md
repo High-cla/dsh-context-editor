@@ -62,13 +62,13 @@ compaction/end     { compactionId, turn: <open turn> }
 
 包 manifest 声明 `dsh.client.platform: web`，并导出 `./client`。Client 文件通过 DSH Client Module Loader、公开 Slot 和 Remote Commands 接线；不依赖 `uiWorkspace`，不使用 DOM 查询、MutationObserver 或宿主私有 React 组件。
 
-回归脚本（`node scripts/check-all.mts`，九套）：
+回归脚本（`node scripts/check-all.mts`，八套）：
 
 - `scripts/cut-filter-test.mts`：边界语义、状态报告、安装/移动/撤除、无 `deriveMessages` 拒装。
 - `scripts/cut-store-test.mts`：按 Session 往返、幂等替换、损坏文件容错、`DSH_HOME` 默认路径。
 - `scripts/turn-cut-command-test.mts`：回执字段、**零日志写入**（`session.append` 一旦被调用即失败）、未知 id / 已是最后一条 / 非 idle / usage 的拒绝、`clear`。
 - `scripts/format-invariant-test.mts`：本文 §为什么日志不参与 的三条事实（安装版校验器实跑）。
-- `scripts/session-replace-probe.mts`、`scripts/wiring-test.mts`：真实 surface 与真实 loader 回归。
+- `scripts/wiring-test.mts`：真实 loader、命令注册和生命周期回归。
 - `scripts/billion-probe-test.mts`、`scripts/cost-model-test.mts`：探测与成本模型。
 - `scripts/release-acceptance.mts`：发布矩阵，且断言插件源码里没有 `session.append(` / `surfaceOp`（日志保持关闭）。
 

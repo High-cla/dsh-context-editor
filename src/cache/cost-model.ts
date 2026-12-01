@@ -4,7 +4,7 @@
  * After a cut at turn B in A → B → C → D, the next request is A → B → new input.
  * C/D are never sent again, so their input cost is genuinely saved; the retained
  * prefix keeps (or loses) whatever provider cache coverage it already had. Prices
- * come from the caller — no model-specific ratio is hard-coded here (docs/10, P3).
+ * come from the caller — no model-specific ratio is hard-coded here (docs/11-release-acceptance.md).
  */
 
 export interface ProviderPrices {

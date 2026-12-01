@@ -12,9 +12,7 @@ const repoRoot = dirname(fileURLToPath(new URL('../package.json', import.meta.ur
 
 const ROOT_CONFIG = `- id: context-editor
   name: dsh-context-editor
-  config:
-    manual:
-      contextAuthority: attested
+  config: {}
 `
 
 const root = mkdtempSync(join(tmpdir(), 'dsh-wiring-'))

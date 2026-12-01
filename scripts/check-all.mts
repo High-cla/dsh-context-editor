@@ -10,8 +10,6 @@ const scripts = [
   'scripts/turn-cut-command-test.mts',
   // Format invariants: why the cut cannot be written into the Session log.
   'scripts/format-invariant-test.mts',
-  // Real Session surface: replacement semantics against the vendored session code.
-  'scripts/session-replace-probe.mts',
   // Real loader: bare-name import from a profile root, activation, late services.
   'scripts/wiring-test.mts',
   // Billion Context probe: mode evidence only, never a mapping claim.

@@ -7,7 +7,7 @@
  * the append-only transcript stays intact (docs/09-manual-prune-button.md).
  *
  * Everything this plugin used to own — admission, pruner ownership, provider
- * readings, surface inspection — was removed in P1 (docs/10-follow-up-roadmap.md).
+ * readings, surface inspection — was removed in P1 (docs/05-implementation-and-tests.md and docs/11-release-acceptance.md).
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { CUT_COMMAND, createCutCommand } from './turn-cut-command.ts'
