@@ -23,7 +23,7 @@ P1 删除的历史模块：`admission.ts`、`condense.ts`、`external.ts`、`adm
 2. 解析所属 `turn/end`；其后必须还有可分割的尾部，否则 `truncated: false`。
 3. 通过 `sourceEventSeqs` 递归追溯 lineage（深度上限 32，surface 节点上限 20000，时间预算 750ms，可注入覆盖）。
 4. 任一替换节点的来源同时跨边界两侧 → 拒绝（`crosses the selected turn boundary`），零写入。
-5. 写入一个空 `system/message`：`surfaceOp: {op:'replace', startSeq, endSeq}`，`sourceEventSeqs` 覆盖全部被替换节点。
+5. 写入一个空 `system/message`：`surfaceOp: {op:'replace', startSeq, endSeq}`，`sourceEventSeqs` 覆盖全部被替换节点。JSONL 里它按 DSH 的无损区间编码存成 `[[start,end], …]`（`dsh-session/lib/index.js:1020` 写、`:1048-1072` 读），真机实例：`[[5291,5294],5297]` = 5 个节点。
 6. 回执 `operationId` = sha256 前 16 位，绑定 messageId、`turn/end` seq、assistant seq、节点数、写入前 `surfaceRevision`、replacement seq。
 7. 后缀已全是空 tombstone → `alreadyCut: true`，不再追加第二个 replacement。
 

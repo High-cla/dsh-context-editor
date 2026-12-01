@@ -114,6 +114,14 @@ cd /d/git/dsh-context-editor && node scripts/wiring-test.mts   # 装载证据
 
 验证：`yq -e '.' cordis.patch.yml` → `YAML_OK`；`dsh --profile web --dump-config` 第 2014-2018 行显示 `- id: context-editor / name: dsh-context-editor / config.manual.contextAuthority: dsh-surface`。
 
+**2026-12-01 真机成功（session-69a88110-5001-4c97-aca6-ec65a88e46bf）**：
+
+- 命令回执：`truncated current Session after turn 70 … removed 5 model-visible message(s) across 5 surface node(s) · approximately 1,713 characters … surface replacement seq 5306 … operation 04a45907597b22f2`。
+- 存储侧（`C:/Users/11/.dsh/sessions/--D-git--/session-69a88110-.../session.v4.jsonl.zstd` 解压）：`seq 5306` = `system/message`，`surfaceOp {op:'replace', startSeq:5291, endSeq:5297}`，`sourceEventSeqs: [[5291,5294], 5297]`，`data.message.content` 长度 0，`role: system`。
+- `sourceEventSeqs` 在 JSONL 里是**区间编码**：`[[start,end], …]` 由 `dsh-session/lib/index.js:1020` 的无损区间编码写入、`:1048-1072` 解码；等价于 5291–5294 + 5297 共 5 个节点。读日志时不要假设扁平数组。
+- 边界核对：`turn/end`(turn 70) = seq 5282；被替换的 5 个节点全部在 5282 之后（5291–5294 为 user/message，5297 为 assistant/message）；append-only 日志保留 5285–5305 全部事件。
+- 没有产生新会话目录（无 fork / 无 child）。
+
 **2026-12-01 真机结果**：按钮与命令在重启后的 GUI 中正常工作；首次点击被 write-guard 拒绝（`BILLION_CONTEXT_NATIVE=dsh`）。据此重做写入门（`src/write-guard.ts` 头部注释 + `docs/05` §3.1）：proxy/attach/rewrite 永远拒绝，native 与 bili 工具证据在 `manual.contextAuthority: dsh-surface` 下放行，写入端新增「截断后不得留下 0 条模型可见消息」的残余守卫（避开 bili `recoverEvictedView` 复活路径）。
 
 P0 第 5 项端到端仍需：重启 GUI（当前进程加载的是 P1 之前的宿主代码）→ 在一个已完成 Assistant 回合尾部点剪刀 → 确认不 fork/不导航、回执含 `operation <16位>`、下一轮请求不含 suffix、transcript 与 append-only log 仍在。
