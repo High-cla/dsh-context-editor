@@ -15,3 +15,12 @@
         # other plugin rewrites the same surface suffix (docs/08-plugin-coordination.md).
         manual:
           contextAuthority: unknown
+        # Optional cache price table (USD per million tokens). Without it the cut
+        # still runs, but its cost is reported as `cache: not priced` instead of
+        # estimated, and no scheduling decision is made (docs/10, P3).
+        # cache:
+        #   prices:
+        #     inputPerMTok: 1
+        #     cacheReadPerMTok: 0.1
+        #     cacheWritePerMTok: 1.25
+        #   cacheTtlMs: 300000

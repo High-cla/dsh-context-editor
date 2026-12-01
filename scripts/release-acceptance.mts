@@ -1,0 +1,117 @@
+// Read-only release acceptance for the manual turn cut (docs/10, P4).
+//
+// Every row is PASS, FAIL, MANUAL or INFO. FAIL sets the exit code; MANUAL means
+// this machine cannot prove the row (missing CLI, missing profile), and it is
+// never reported as a pass. The script writes nothing and loads no plugin.
+import { spawnSync } from 'node:child_process'
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const dshHome = process.env.DSH_HOME ?? join(process.env.USERPROFILE ?? process.env.HOME ?? '', '.dsh')
+const profile = process.env.DSH_PROFILE ?? 'web'
+const profileDir = join(dshHome, 'profiles', profile)
+const rows = []
+
+function row(status, name, detail) {
+  rows.push([status, name, detail])
+}
+
+function readJson(path) {
+  try { return JSON.parse(readFileSync(path, 'utf8')) } catch { return undefined }
+}
+
+function read(path) {
+  try { return readFileSync(path, 'utf8') } catch { return undefined }
+}
+
+// 1. Supported runtime matrix: Node floor from the manifest, versions as installed.
+const manifest = readJson(join(repo, 'package.json'))
+const nodeMajor = Number(process.versions.node.split('.')[0])
+const nodeMinor = Number(process.versions.node.split('.')[1])
+const floorMajor = 22
+const floorMinor = 18
+if (nodeMajor > floorMajor || (nodeMajor === floorMajor && nodeMinor >= floorMinor)) {
+  row('PASS', 'node runtime', process.versions.node + ' satisfies engines ' + (manifest?.engines?.node ?? '?'))
+} else {
+  row('FAIL', 'node runtime', process.versions.node + ' is below engines ' + (manifest?.engines?.node ?? '?'))
+}
+
+// 2. Installed DSH and the peer versions this plugin was built against.
+const dshManifest = readJson(join(dshHome, '..', 'AppData', 'Roaming', 'npm', 'node_modules', '@deepseek-ai', 'dsh', 'package.json'))
+const dshVersion = dshManifest?.version
+const peers = manifest?.peerDependencies ?? {}
+if (typeof dshVersion === 'string') {
+  const dshPeers = Object.entries(peers).filter(([name]) => name.startsWith('@deepseek-ai/dsh-'))
+  const drifted = dshPeers.filter(([, range]) => String(range) !== dshVersion)
+  if (drifted.length === 0) row('PASS', 'dsh version', 'installed ' + dshVersion + ' matches every dsh peer range')
+  else row('MANUAL', 'dsh version', 'installed ' + dshVersion + ' vs peer ranges ' + drifted.map(([n, r]) => n + '@' + r).join(', ') + ': rc drift must be re-verified, not assumed')
+} else {
+  row('MANUAL', 'dsh version', 'dsh is not installed where this script looks; record the matrix by hand')
+}
+
+// 3. Profile wiring: the entry must be present, and its attestation must be explicit.
+const dump = spawnSync('dsh', ['--profile', profile, '--dump-config'], { encoding: 'utf8', shell: true, timeout: 180_000 })
+const config = dump.status === 0 ? (dump.stdout ?? '') : undefined
+if (config === undefined) {
+  row('MANUAL', 'profile wiring', 'dsh --profile ' + profile + ' --dump-config failed; wiring unverified on this machine')
+} else if (!/id:\s*context-editor/.test(config)) {
+  row('FAIL', 'profile wiring', 'no context-editor entry in the composed config of profile ' + profile)
+} else {
+  const attested = /contextAuthority:\s*dsh-surface/.test(config)
+  row('PASS', 'profile wiring', 'entry present in profile ' + profile + (attested ? ' · contextAuthority dsh-surface' : ' · contextAuthority NOT dsh-surface (writes stay refused)'))
+}
+
+// 4. Third-party context owners installed in the same profile, for the record.
+for (const pkg of ['billion-context', 'dsh-live-compact', 'dsh-plugin-save-token', 'dsh-plugin-iot-thinking']) {
+  const installed = readJson(join(profileDir, 'node_modules', pkg, 'package.json'))?.version
+  if (installed === undefined) row('INFO', 'profile dependency', pkg + ' not installed')
+  else if (pkg === 'dsh-live-compact' && installed !== '1.1.15') {
+    row('MANUAL', 'spine version', 'dsh-live-compact ' + installed + ' (1.1.15 adds stand-down/read-only recovery; verify checkpoint shapes with the installed version)')
+  } else row('INFO', 'profile dependency', pkg + ' ' + installed)
+}
+
+// 5. Single ownership: no admission hook, no second pruner, no fork/navigation.
+const entryText = read(join(repo, 'src', 'index.ts')) ?? ''
+if (entryText.includes('post-execute')) {
+  row('FAIL', 'single ownership', 'the plugin entry still registers an admission path')
+} else {
+  row('PASS', 'single ownership', 'no tools/post-execute admission in the entry')
+}
+
+const sources = ['index.ts', 'turn-cut-command.ts', 'truncate-session.ts', 'turn-cut-gate.ts', 'write-guard.ts', 'surface.ts']
+const forbidden = []
+for (const file of sources) {
+  const text = read(join(repo, 'src', file)) ?? ''
+  for (const needle of ['sessions.fork', 'forkSession', 'openSession']) {
+    if (text.includes(needle)) forbidden.push(file + ':' + needle)
+  }
+}
+if (forbidden.length === 0) row('PASS', 'no fork / no navigation', 'no fork, forkSession or openSession call in the plugin sources')
+else row('FAIL', 'no fork / no navigation', forbidden.join(', '))
+
+// 6. Documentation required by the release: button semantics, roadmap, acceptance.
+for (const doc of ['docs/09-manual-prune-button.md', 'docs/10-follow-up-roadmap.md', 'docs/11-release-acceptance.md']) {
+  row(existsSync(join(repo, doc)) ? 'PASS' : 'FAIL', 'documentation', doc)
+}
+
+// 7. The repository runs its own checks: every registered script must exist.
+const checkAll = read(join(repo, 'scripts', 'check-all.mts')) ?? ''
+const registered = [...checkAll.matchAll(/'(scripts\/[^']+\.mts)'/g)].map((m) => m[1])
+const missing = registered.filter((script) => !existsSync(join(repo, script)))
+if (missing.length === 0) row('PASS', 'check registry', registered.length + ' registered script(s) exist')
+else row('FAIL', 'check registry', 'missing ' + missing.join(', '))
+
+// 8. Canary and provider accounting stay manual: this machine cannot prove them.
+row('MANUAL', 'isolated canary', 'click the action in a throwaway Session and confirm: no fork, no navigation, no second admission writer')
+row('MANUAL', 'provider reconciliation', 'compare the receipt estimate with the next request usage; keep unknown when the provider reports none')
+
+const width = Math.max(...rows.map(([status]) => status.length))
+for (const [status, name, detail] of rows) {
+  console.log(status.padEnd(width) + '  ' + name.padEnd(24) + '  ' + detail)
+}
+const failed = rows.filter(([status]) => status === 'FAIL').length
+const manual = rows.filter(([status]) => status === 'MANUAL').length
+console.log('RELEASE ACCEPTANCE ' + (failed === 0 ? 'OK' : 'FAILED') + ' · ' + manual + ' manual row(s)')
+if (failed > 0) process.exitCode = 1

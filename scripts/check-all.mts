@@ -12,6 +12,14 @@ const scripts = [
   'scripts/session-replace-probe.mts',
   // Real loader: bare-name import from a profile root, activation, late services.
   'scripts/wiring-test.mts',
+  // P2: Billion Context / spine probes and their fail-closed verdicts.
+  'scripts/p2-adapters-test.mts',
+  // P3: retained-prefix cost model, scheduling and reconciliation.
+  'scripts/p3-cache-test.mts',
+  // P4: audit receipt, deferral and cross-plugin refusals through the command.
+  'scripts/p4-audit-test.mts',
+  // P4: release matrix and profile wiring, read-only.
+  'scripts/release-acceptance.mts',
 ]
 
 let failed = 0

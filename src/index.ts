@@ -14,8 +14,10 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { CutSession } from './surface.ts'
 import { createCutCommand } from './turn-cut-command.ts'
 import { runIdleWriteGate } from './turn-cut-gate.ts'
+import { probeBillionContext } from './adapters/billion-context.ts'
 import { manualWriteBlockReason } from './write-guard.ts'
 import type { ManualContextAuthority } from './write-guard.ts'
+import type { ProviderPrices } from './cache/cost-model.ts'
 
 /** Cordis plugin name. */
 export const name = 'context-editor'
@@ -29,6 +31,23 @@ export interface Config {
    * DSH surface. `unknown` (the default) refuses every write instead of guessing.
    */
   readonly manual?: { readonly contextAuthority?: ManualContextAuthority }
+  /**
+   * Optional cache price table (USD per million tokens). Without it the cut is
+   * still applied, but its cost is reported as unpriced instead of estimated.
+   */
+  readonly cache?: {
+    readonly prices?: ProviderPrices
+    /** Provider prefix-cache lifetime, in milliseconds. */
+    readonly cacheTtlMs?: number
+  }
+}
+
+/** Session id, whatever shape the host exposes it in. */
+function sessionIdOf(session: unknown): string | undefined {
+  const direct = (session as { id?: unknown } | null | undefined)?.id
+  if (typeof direct === 'string' && direct.trim() !== '') return direct
+  const header = (session as { header?: { id?: unknown } } | null | undefined)?.header?.id
+  return typeof header === 'string' && header.trim() !== '' ? header : undefined
 }
 
 /**
@@ -37,14 +56,16 @@ export interface Config {
  * @param config - user configuration from the profile patch.
  */
 export function apply(ctx: Context, config: Config = {}): void {
+  const authority = config.manual?.contextAuthority ?? 'unknown'
   ctx.effect(function* registerCutCommand() {
     yield ctx.commands.register(createCutCommand({
       // Status, queued input, then the atomically-claimed idle phase (src/turn-cut-gate.ts).
       runIdleWrite: (target: unknown, task: (signal: AbortSignal) => unknown) => runIdleWriteGate(target, task),
-      writeBlockReason: (_agent, session) => manualWriteBlockReason(
-        config.manual?.contextAuthority ?? 'unknown',
-        session as CutSession,
-      ),
+      writeBlockReason: (_agent, session) => manualWriteBlockReason(authority, session as CutSession),
+      attestation: authority,
+      // P2: read-only evidence about provider-side ownership.
+      billionProbe: (session) => probeBillionContext({ sessionId: sessionIdOf(session) }),
+      ...(config.cache === undefined ? {} : { cache: config.cache }),
     }))
   }, 'context-editor: /context-prune truncate-message')
 }

@@ -11,6 +11,7 @@
  * injectable so tests can prove each refusal without building a huge log.
  */
 import { createHash, randomUUID } from 'node:crypto'
+import { assessSpineBoundary, findSpineCheckpoints } from './adapters/spine-readonly.ts'
 import { measureContent, surfaceRevision } from './surface.ts'
 import type { CutSession } from './surface.ts'
 
@@ -38,6 +39,29 @@ export interface CutLimits {
 /** Shipped defaults: generous for a long session, small against a pathological one. */
 export const DEFAULT_CUT_LIMITS: CutLimits = { maxLineageDepth: 32, maxSurfaceNodes: 20000, maxElapsedMs: 750 }
 
+/** What a pre-write planner may read: sizes, boundary and the surface revision. */
+export interface CutPlanFacts {
+  readonly turn: number
+  readonly boundarySeq: number
+  readonly keptNodes: number
+  readonly keptChars: number
+  readonly removedNodes: number
+  readonly removedMessages: number
+  readonly removedChars: number
+  readonly revision: string
+}
+
+/** A planner's verdict; `apply` is the only value that lets the write proceed. */
+export interface CutPlanDecision {
+  readonly decision: 'apply' | 'defer' | 'refuse'
+  readonly reason: string
+}
+
+export type CutPlanHook = (facts: CutPlanFacts) => CutPlanDecision | undefined
+
+/** Bounds plus the optional pre-write planner (docs/10, P3). */
+export type CutOverrides = Partial<CutLimits> & { readonly plan?: CutPlanHook }
+
 export interface TruncateContextResult {
   readonly truncated: boolean
   readonly turn: number
@@ -50,6 +74,14 @@ export interface TruncateContextResult {
   readonly operationId: string
   /** True when an earlier cut already ends the surface at this boundary. */
   readonly alreadyCut: boolean
+  /** True when a planner deferred or refused the cut before any write. */
+  readonly deferred?: boolean
+  /** The planner's verdict, when one was supplied. */
+  readonly decision?: 'apply' | 'defer' | 'refuse'
+  readonly decisionReason?: string
+  /** Code points and surface nodes kept on the model-visible surface. */
+  readonly keptChars?: number
+  readonly keptNodes?: number
 }
 
 /** Stable operation receipt, so a repeated click maps to one auditable id. */
@@ -195,9 +227,10 @@ function resolveBracket(session: CutSession): WriteBracket {
 export function truncateContextAfterMessage(
   session: CutSession,
   messageId: string,
-  overrides: Partial<CutLimits> = {},
+  overrides: CutOverrides = {},
 ): TruncateContextResult {
-  const limits: CutLimits = { ...DEFAULT_CUT_LIMITS, ...overrides }
+  const { plan, ...limitOverrides } = overrides
+  const limits: CutLimits = { ...DEFAULT_CUT_LIMITS, ...limitOverrides }
   const deadline = Date.now() + limits.maxElapsedMs
   if (typeof messageId !== 'string' || messageId.trim() === '') {
     throw new Error('a completed Assistant message id is required.')
@@ -236,6 +269,12 @@ export function truncateContextAfterMessage(
   if (turnEnd === undefined) {
     throw new Error('the selected Assistant turn has no completed turn/end event.')
   }
+
+  // Live Compact checkpoints are protected: a card from a later turn would be
+  // stranded on the removed side, and a boundary inside an opaque span cannot be
+  // split. Both are refused here, before anything is written (docs/10, P2).
+  const spineBlock = assessSpineBoundary(findSpineCheckpoints(session.log), { turn, boundarySeq: turnEnd.seq })
+  if (spineBlock !== undefined) throw new Error(spineBlock)
 
   const nodes = [...session.surface.nodes]
   const memo = new Map<number, readonly number[]>()
@@ -311,12 +350,15 @@ export function truncateContextAfterMessage(
   // Keeping at least one model-visible message keeps the cut inside the accepted
   // "client-side history rewrite" path instead.
   let keptVisible = 0
+  let keptChars = 0
   for (const seq of nodes.slice(0, suffixStart)) {
     checkDeadline(deadline, limits.maxElapsedMs)
     const event = session.eventAt(seq)
     if (event === undefined) continue
     const message = session.deriveEventMessage(event)
-    if (message !== null && message !== undefined) keptVisible += 1
+    if (message === null || message === undefined) continue
+    keptVisible += 1
+    if (Array.isArray(message.content)) keptChars += measureContent(message.content)
   }
   if (keptVisible === 0) {
     throw new Error(
@@ -332,6 +374,32 @@ export function truncateContextAfterMessage(
     }
   }
 
+  // A planner runs before the first append and can defer or refuse the cut; the
+  // click stays bound to the revision it was made on (docs/10, P3 item 3).
+  const revisionBefore = surfaceRevision(session)
+  if (plan !== undefined) {
+    const decision = plan({
+      turn,
+      boundarySeq: turnEnd.seq,
+      keptNodes: suffixStart,
+      keptChars,
+      removedNodes: suffix.length,
+      removedMessages,
+      removedChars,
+      revision: revisionBefore,
+    })
+    if (decision !== undefined && decision.decision !== 'apply') {
+      return {
+        truncated: false, turn, boundarySeq: turnEnd.seq,
+        removedNodes: 0, removedMessages: 0, removedChars: 0,
+        keptChars, keptNodes: suffixStart,
+        deferred: true, decision: decision.decision, decisionReason: decision.reason,
+        operationId: operationId(['plan', ...boundaryReceipt, revisionBefore]),
+        alreadyCut: false,
+      }
+    }
+  }
+
   // A native `system/message` replacement is only legal inside an OPEN turn and
   // step (dsh-session-format-v3-to-v4/src/relationships.ts:87). Writing it while
   // idle - between turns - corrupts the stored log: the runtime accepts the
@@ -343,7 +411,6 @@ export function truncateContextAfterMessage(
   if (bracket.kind === 'closed') {
     throw new Error('a turn is open without an open step; refusing to write a surface replacement into it.')
   }
-  const revisionBefore = surfaceRevision(session)
   if (bracket.kind === 'opened') {
     session.append('turn/start', { turn: bracket.turn })
     session.append('step/start', { turn: bracket.turn, step: bracket.step })
@@ -378,6 +445,8 @@ export function truncateContextAfterMessage(
     removedMessages,
     removedChars,
     replacementSeq: replacement.seq,
+    keptChars,
+    keptNodes: suffixStart,
     alreadyCut: false,
     operationId: operationId(['cut', ...boundaryReceipt, replacement.seq, revisionBefore]),
   }

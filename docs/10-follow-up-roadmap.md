@@ -97,6 +97,13 @@
 
 **P2 验收：** 为无 Bili、Bili native/plugin、Bili proxy、save-token active、IoT active、spine read-only 等 profile 建立组合测试矩阵；所有 owner/mapping unknown 的写操作均 fail closed。
 
+**实现状态（2026-12-01，本地）：**
+
+- `src/adapters/billion-context.ts`：`probeBillionContext({env, sessionId, stateDir, readFile})` 只读 `~/.local/state/billion-context/plugin-conversations.json`（存在的只是 `sessionId` + `lastSeen`，没有 fold 区间），产出 `{mode: 'absent'|'native'|'proxy'|'unknown', sessionSeen, generation, mapping: 'unavailable', sources}`；**读不到状态 → `unknown`，不是 `absent`**。`assessBillionCut(probe, {attestation})`：proxy 一律拒绝；unknown 一律拒绝（attestation 也不能放行）；native 仅 `dsh-surface` 放行；absent 放行。
+- `src/adapters/spine-readonly.ts`：`findSpineCheckpoints(log)` 读 `compaction/start|summary|end`（`dsh-live-compact/index.js:2566-2590`：start `{compactionId, turn}` → summary `{shadowedRange, shadowedSeqs, shadowedTokenCount}` → checkpoint `user/message` replacement → end）；`assessSpineBoundary` 拒绝三类：checkpoint 的 turn 晚于选中 turn、boundary 落在 `shadowedRange` 闭区间内、checkpoint 没有正常 `compaction/end`。检查位于 writer 内、首次 append 之前（`src/truncate-session.ts`），因此拒绝时零写入。
+- 组合矩阵：`scripts/p2-adapters-test.mts` 覆盖 absent / native / proxy / unknown / session 未见过 / spine 三类拒绝；`scripts/p4-audit-test.mts` 覆盖「save-token marker 在历史里不阻塞」。IoT 只改 thinking 载荷，不进 writer 路径。
+- 未实现（因无公开 API，不是遗漏）：cut 前的状态失效通知、DSH turn ↔ bili fold 的映射。因此 native 模式只能是「显式 attestation + 回执里记录 generation + 下次请求按 bili 的 client-side rewrite 路径重新锚定」。
+
 ### P3 — 缓存成本模型与调度
 
 **目标：** 让“截断后的真实缓存代价”可测量、可解释、可对账，而不是套用普通内层节点裁剪的固定公式。
@@ -109,12 +116,28 @@
 
 **P3 验收：** 有针对保留前缀、截断 suffix、非固定 cache block、模型/峰谷价格变化、usage 缺失/延迟、下一请求对账和熔断的独立测试；报告中分开呈现预计值与实测值。
 
+**实现状态（2026-12-01，本地）：**
+
+- `src/cache/cost-model.ts` `estimateCutCost`：保留前缀三态 —— warm（命中部分按 cacheRead 计价，未命中部分按 cacheWrite）、cold（整段按 input 重发）、unknown（按 warm 估并标 `assumed`）；suffix 按 input / cacheRead 分别计价；输出 `estimatedSavedUsd` / `estimatedExtraCostUsd` / `netSavedUsd` / `confidence: 'measured'|'assumed'` 与 assumptions。价格全部由调用方注入，核心算法没有写死任何模型的倍率。
+- `src/cache/scheduler.ts` `decideCutSchedule`：压力 ≥ 0.8 → apply；usage 不可用（confidence=assumed）→ defer，不编数字；warm 且未过期且 netSaved ≤ 0 → defer 并给 `retryAfterMs`；其余 apply；revision 为空 → refuse。决策绑定 `bindRevision`，revision 变化即废弃。
+- `src/cache/reconciliation.ts` `reconcileCut`：只有拿到 cut 后的真实 usage 才 `known`，给出 `actualSavedUsd` / `deviationPct` / `bias`；否则 `unknown` 并说明「下一次请求尚未记账」。
+- `src/cache/breaker.ts`：连续 3 次可归因失败（append / mapping / reconcile）→ `breakerBlockReason` 暂停写入，只留只读诊断；成功即复位。命令层在写入前检查、成功后复位、失败后记责。
+- `src/adapters/provider-usage.ts`：`latestUsageSample(log)` 从 `assistant/message.usage` 取真实 `inputTokens` / `cacheReadTokens`（`dsh-session/src/types.ts:349-357`；`TokenUsage` 定义在 `dsh-llm/src/types.ts:182`）；`normalizeUsage` 归一 anthropic / openai / compact / dsh 四种形状，无法识别返回 `undefined` 而不是 0。
+- 注入方式：profile 配 `cache.prices`（USD / 百万 token）与可选 `cache.cacheTtlMs`；缺省时不排程，回执写 `cache: not priced`，点击行为与 P1 相同。
+
 ### P4 — 发布与运行验收
 
 - 固定支持的 DSH / Node / provider 版本矩阵；rc 版本与正式版分别记录，不能把一个 rc 环境的通过结果外推到所有 profile。
 - 在隔离测试 Session 做 canary；验证不 fork、不导航、无自动 admission、无外部 owner 写冲突。
 - 对每次操作提供最小审计信息：boundary、被移出模型 surface 的节点/token 估算、replacement、cache 决策与后续 reconciliation 状态；不保存被移除消息正文的第二份副本。
 - 未完成 Bili mapping、Host idle 原子门或真实 provider cache 对账前，保持实验性状态，不宣称“缓存无损”或“任意 profile 安全”。
+
+**实现状态（2026-12-01，本地）：**
+
+- `scripts/release-acceptance.mts`（只读，PASS/FAIL/MANUAL/INFO）：Node 版本、已装 DSH 与 peer 一致性、profile entry 与 `contextAuthority`、同 profile 的第三方 owner 版本、入口无 admission、源码无 `sessions.fork`/`forkSession`/`openSession`、必需文档、注册脚本齐全。本机实测 `RELEASE ACCEPTANCE OK · 3 manual row(s)`（spine 1.1.14 的 checkpoint 形状待复核、隔离 canary、provider 对账）。
+- 审计回执：`boundary: turn/end seq`、保留/移除节点与消息数、按字符估算的 token、`surface replacement seq`、`cache:` 决策行、`reconciliation:` 状态、`spine:` checkpoint 数、`billion-context:` 探测结果、`operation <16 hex>`；**不含被移除消息正文的第二份副本**。
+- 文档：`docs/11-release-acceptance.md`（版本矩阵、canary 清单、审计字段、明确不宣称的事）。
+- 版本矩阵本机实测：Node `24.15.0`、DSH `0.2.2-rc.5`、billion-context `0.1.218`、dsh-live-compact `1.1.14`、save-token `2.4.1`、IoT `0.2.0`。
 
 ## 4. 目标模块边界
 

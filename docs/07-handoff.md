@@ -19,7 +19,10 @@
 | 插件入口 | ✅ 只 inject `commands` | `src/index.ts` |
 | M1 Inspector / M2 Admission / M3 Pruner / M6 Outline / M7 Provider / M8 协同守卫 | 🗑 P1 已删除 | 见 §3 底部的删除清单 |
 | M4 Live Compact | ⬜ 不做 | `docs/adr/0001-compaction-ownership.md` |
-| P0 第 5 项（真实 Web profile 端到端） | ⬜ 待人工验证 | 需重启 GUI 后点击按钮 |
+| P0 第 5 项（真实 Web profile 端到端） | ✅ 2026-12-01 真机 | 证据 §5.1（截断生效 + 重载可加载 + bili 重新锚定） |
+| P2 协作协议（bili / spine 只读） | ✅ | `src/adapters/billion-context.ts`、`src/adapters/spine-readonly.ts`、`scripts/p2-adapters-test.mts` |
+| P3 缓存成本与调度 | ✅ | `src/cache/{cost-model,scheduler,reconciliation,breaker}.ts`、`src/adapters/provider-usage.ts`、`scripts/p3-cache-test.mts` |
+| P4 发布验收 | ✅ 脚本 + 文档；矩阵/ canary 人工项待复核 | `scripts/release-acceptance.mts`、`docs/11-release-acceptance.md` |
 
 ## 2. 一条命令验证现状
 
@@ -35,10 +38,14 @@ PASS scripts/turn-cut-safety-test.mts            MANUAL TURN TRUNCATION SAFETY O
 PASS scripts/session-format-legality-test.mts    SESSION FORMAT LEGALITY OK
 PASS scripts/session-replace-probe.mts           REPLACE SEMANTICS OK
 PASS scripts/wiring-test.mts                     WIRING OK
+PASS scripts/p2-adapters-test.mts                P2 ADAPTERS OK
+PASS scripts/p3-cache-test.mts                   P3 CACHE OK
+PASS scripts/p4-audit-test.mts                   P4 AUDIT OK
+PASS scripts/release-acceptance.mts              RELEASE ACCEPTANCE OK · 3 manual row(s)
 ALL CHECKS PASS
 ```
 
-五套脚本都**直接驱动真实安装的 DSH 包**（`scripts/wiring-test.mts` 用绝对 file URL 指向
+九套脚本里与 DSH 直接相关的几套**直接驱动真实安装的 DSH 包**（`scripts/wiring-test.mts` 用绝对 file URL 指向
 `C:/Users/11/AppData/Roaming/npm/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/*`），
 不依赖本仓库 `node_modules`，因此 clone 后即可跑。
 

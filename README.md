@@ -2,7 +2,7 @@
 
 面向 DeepSeek Harness（DSH）的**用户显式 Session 尾部截断**插件：在已完成的 Assistant 回合之后原地截断当前 Session 的模型可见 surface，不 fork、不导航、不删日志。
 
-当前版本 `0.1.0-p1`（package 仍 private）。职责边界与阶段计划以 [docs/10-follow-up-roadmap.md](docs/10-follow-up-roadmap.md) 为准。
+当前版本 `0.2.0-rc.1`（package 仍 private；P2/P3/P4 已落地，发布矩阵见 docs/11）。职责边界与阶段计划以 [docs/10-follow-up-roadmap.md](docs/10-follow-up-roadmap.md) 为准。
 
 ## 当前能力（P1 之后）
 
@@ -14,6 +14,10 @@
 | 原地后缀替换 + lineage 追溯 + 幂等回执 | `src/truncate-session.ts` |
 | 外部 owner fail-closed 闸门（`manual.contextAuthority`） | `src/write-guard.ts` |
 | 最小 surface 抽象（计量 / 指纹 / revision） | `src/surface.ts` |
+| Billion Context 只读探测 + 写入裁决（P2） | `src/adapters/billion-context.ts` |
+| Live Compact checkpoint 只读下限（P2） | `src/adapters/spine-readonly.ts` |
+| 保留前缀成本模型 / 调度 / 对账 / 熔断（P3） | `src/cache/*.ts` |
+| 真实 usage 采样与归一（P3） | `src/adapters/provider-usage.ts` |
 
 插件只注册一个命令，不再挂 `tools/post-execute`。自动准入压缩归 save-token、thinking 改写归 IoT、provider 侧长历史折叠归 billion-context、旧卡片归 spine/live-compact。
 
@@ -25,7 +29,7 @@
 
 DSH append-only 日志与 UI 转录仍然保留；本操作不回滚工具副作用、文件变更、inbox、请求 header/config 或第三方插件账本。无法证明安全（running、排队 input、无原子 gate、lineage 跨边界、超限）时一律拒绝写入，没有 force 绕过。
 
-缓存代价以**保留前缀**与下一次真实 provider usage 为依据：被截断的 suffix 不再发送，不能把它此前的 cache hit 全部记作损失。
+缓存代价以**保留前缀**与下一次真实 provider usage 为依据：被截断的 suffix 不再发送，不能把它此前的 cache hit 全部记作损失。profile 配了 `cache.prices` 才排程（压力高直接 apply、usage 未知或暖缓存无收益时 defer 并给原因）；没配就照常截断，回执写 `cache: not priced`。
 
 ## 验证
 
@@ -33,7 +37,13 @@ DSH append-only 日志与 UI 转录仍然保留；本操作不回滚工具副作
 cd /d/git/dsh-context-editor && node scripts/check-all.mts
 ```
 
-五套检查：`cut-writer-test`（写入契约/幂等/跨边界拒绝）、`turn-cut-safety-test`（限界 + gate + 命令拒绝）、`session-format-legality-test`（写入后的日志能被安装版格式校验器重放）、`session-replace-probe`（真实 Session 替换语义）、`wiring-test`（真实 loader 按裸包名装载）。
+九套检查：`cut-writer-test`、`turn-cut-safety-test`、`session-format-legality-test`、`session-replace-probe`、`wiring-test`、`p2-adapters-test`、`p3-cache-test`、`p4-audit-test`、`release-acceptance`。
+
+发布验收单独跑（只读，输出 PASS/FAIL/MANUAL/INFO）：
+
+```bash
+cd /d/git/dsh-context-editor && node scripts/release-acceptance.mts
+```
 
 写坏过的会话日志可以用 `node scripts/session-log-repair.mts <session.v4.jsonl.zstd> [--apply]` 修（默认只报告，原文件保留 `.before-repair`）。
 
@@ -49,4 +59,5 @@ cd /d/git/dsh-context-editor && node scripts/check-all.mts
 - [多插件协同](docs/08-plugin-coordination.md)
 - [手动裁剪按钮](docs/09-manual-prune-button.md)
 - [后续开发路线图](docs/10-follow-up-roadmap.md)（职责边界权威入口）
+- [发布与运行验收](docs/11-release-acceptance.md)（版本矩阵 / canary / 审计字段）
 - 历史 ADR：[0001](docs/adr/0001-compaction-ownership.md) · [0002（已废弃）](docs/adr/0002-m3-pruner-replacement.md) · [0003](docs/adr/0003-m5-command-form.md) · [0004](docs/adr/0004-plugin-coordination.md)

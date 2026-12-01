@@ -53,7 +53,19 @@
 
 **M3 冲突：** Live Compact 可能在隔离 agent scope 中提供 `toolResultPruner`。本项目的 `packages/pruner-shim` 若在相同 consumer scope 提供同名 service，会成为另一个 provider。联合 profile 不应启用该 shim；除非运行时审计证明没有外部 provider，且明确选择 Context Editor 作为唯一 pruner owner。
 
-### 3.3 dsh-plugin-save-token：工具结果准入阶段的主责
+### 3.2.1 P2 组合矩阵（2026-12-01 实测口径）
+
+| profile 组合 | 探测结果 | 写入裁决 | 覆盖测试 |
+|---|---|---|---|
+| 无 bili（无状态目录） | `mode: absent` | 允许（有 attestation 或无 bili 证据） | `scripts/p2-adapters-test.mts` 第 3 例 |
+| bili native + 本 Session 有 generation | `mode: native` | 仅 `dsh-surface` 放行；回执记录 generation | 第 2 例 / `scripts/p4-audit-test.mts` 第 4 例 |
+| bili proxy / attach / provider rewrite | `mode: proxy` | 永远拒绝（attestation 也不放行） | 第 1 例 |
+| bili 状态不可读 | `mode: unknown` | 永远拒绝 | 第 4 例 |
+| save-token 活跃（历史里有 marker） | 不影响探测 | 允许（只读识别，不重复压缩） | `scripts/p4-audit-test.mts` 第 7 例 |
+| IoT 活跃（thinking 已改写） | 不影响探测 | 允许（本插件不动 reasoning） | 同上（thinking 不参与 writer 路径） |
+| spine 有 checkpoint | 只读识别 | checkpoint 晚于边界 / 边界落在 span 内 / 未结束 → 拒绝 | `scripts/p2-adapters-test.mts` 第 6–9 例 |
+
+## 3.3 dsh-plugin-save-token：工具结果准入阶段的主责
 
 `dsh-plugin-save-token` 已覆盖本项目 M2 想解决的大部分场景：
 - 在 `tools/post-execute` 准入阶段处理工具输出；
