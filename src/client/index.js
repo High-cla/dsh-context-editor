@@ -136,7 +136,7 @@ window.__ModuleLoader__.load({
             targetSessionId,
             '/context-prune apply ' + preview.revision + ' all',
           );
-          setOutcome('分支副本裁剪完成；当前仍停留在原对话。副本可在会话列表中稍后打开。\\n' + output);
+          setOutcome('分支副本裁剪完成；当前仍停留在原对话。副本可在会话列表中稍后打开。\n' + output);
           const latest = await commandText(props.runPruneCommand, targetSessionId, '/context-prune');
           setPreview(parsePreview(latest));
         } catch (reason) {
