@@ -14,11 +14,11 @@
           thresholdChars: 8192
           headChars: 4096
           tailChars: 1024
-        # M5 writes are read-only until DSH surface ownership is explicitly verified.
-        manual:
-          contextAuthority: unknown
           # Per-tool overrides. Search output is cheap to re-read, so it is
           # bounded more aggressively than build/test logs.
           toolBudgets:
             grep: { thresholdChars: 4096, headChars: 2048, tailChars: 512 }
             read: { thresholdChars: 24576, headChars: 16384, tailChars: 2048 }
+        # M5 writes fail closed until DSH surface ownership is explicitly verified.
+        manual:
+          contextAuthority: unknown
