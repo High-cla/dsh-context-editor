@@ -66,6 +66,8 @@
 - 不按 marker 文本猜测插件是否活跃，不自动与另一个 waterfall listener 争夺写入顺序；
 - 本项目手动裁剪遇到 `[save-token #…]` marker、`save_token_expand` 返回或 spill locator 时必须跳过，除非通过 save-token 正式 API 验证了可恢复性；
 - planner 与 pruner 双层排除 `save_token_expand` 和 spill marker，即使用户输入具体 seq 或使用 `--force` 也不改写；
+- **已实现（2026-12-01）：** M2 准入门同样识别外部 pointer（`src/external.ts`：`[save-token #…]`、`save_token_expand`、`[±N chars]`、`[live-compact …]`），命中即整条结果原样放行，`/context-prune admission` 记 `left alone (other plugin owns the payload): N`；非 text 块（thinking/image）不参与折叠也不被改写；
+- **已实现（2026-12-01）：** M3 挂载单所有者守卫（`mountPruner`）——scope 内已有 `toolResultPruner` provider 时 stand-down，探测失败时 fail-closed，避免与 Live Compact 撞同一 isolate key；
 - 不实现第二套 spill store、expand 工具、TOON 编码、结构压缩和 dedupe。
 
 ### 3.4 IoT Items of Thoughts：thinking block 的唯一改写者

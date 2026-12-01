@@ -58,6 +58,7 @@ cd /d/git/dsh-context-editor && node scripts/link-shim.mts && node scripts/verif
 | `src/session-view.ts` | 共享 session 视图 + `surfaceRevision`（surface 顺序 + 交付边界） |
 | `src/planner.ts` | M5 纯规划：候选表、状态分类、`resolveSelection` |
 | `src/prune-command.ts` | `/context-prune` 的解析、渲染与提交（revision CAS、`--force`、`provider` 子命令） |
+| `src/external.ts` | 外部 pointer 识别（save-token spill/expand、`[±N chars]`、live-compact）→ 任何层都不改写 |
 | `src/provider-status.ts` | M7 provider 侧上下文读数：探测 `/__bili/status`，取不到即 `unknown`（绝不回落到本地值） |
 | `src/write-guard.ts` | M5 的 fail-closed 所有权闸门（`ManualContextAuthority` + Billion Context 正证据检测） |
 | `cordis.patch.yml` | bundle patch（`insert` 一条 `context-editor`，含 admission 配置） |
@@ -101,6 +102,11 @@ cd /d/git/dsh-context-editor && node scripts/link-shim.mts && node scripts/verif
    `exports.default ?? exports`（`cordis-plugin-loader/lib/index.js:812` `unwrapExports`）。裸 `apply`
    默认导出会让模块级 `inject` 失效 → 立即激活 → `cannot get property "X" without inject`
    （2026-12-01 薄壳踩过一次，见 `docs/06-runtime-recon.md` §3.6）。
+12. **`toolResultPruner` 只能有一个 provider**：cordis 同一 isolate 内第二次 `provide` 直接抛
+    `service "toolResultPruner" has been registered at <fiber>`（`cordis/lib/index.js:1400`）。
+    M3 挂载走 `mountPruner()`：scope 里已有 owner → 干净 stand-down；探测本身失败 → fail-closed 不注册。
+13. **外部 pointer 一律不改写**：`[save-token #…]`、`save_token_expand`、`[±N chars]`、`[live-compact …]`
+    出现即跳过折叠/截断（`src/external.ts`，M2 与 M5 两层）。指向别人存储的指针一旦被切掉就无法恢复。
 8. **没有 delivered 标记**：交付边界只能由 log-only 的 `request/header` 快照推导，
    状态必须是 delivered / undelivered / **unknown** 三值，unknown 一律 fail closed。
 

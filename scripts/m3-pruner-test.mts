@@ -84,5 +84,57 @@ const unknownLog = unknownSession.log.length
 const unknownResult = pruner.pruneSession(unknownSession)
 check(unknownResult.skippedUnknown === 1 && unknownResult.pruned.length === 0 && unknownSession.log.length === unknownLog, 'ambiguous boundary fails closed (no writes)')
 
+// --- single-owner guard: never become a second toolResultPruner provider -------
+const { mountPruner } = await import('../src/pruner.ts')
+const { registeredPrunerCount } = await import('../src/registry.ts')
+
+function fakeCtx(existing: { present: boolean; value?: unknown; throws?: boolean }): any {
+  const provided: string[] = []
+  const disposers: Array<() => void> = []
+  const ctx: any = {
+    tokenMeter: meter,
+    provided,
+    provide(name: string, _value: unknown) {
+      provided.push(name)
+      const dispose = () => {}
+      disposers.push(dispose)
+      return async () => dispose()
+    },
+    get(_name: string) {
+      if (existing.throws === true) throw new Error('lookup exploded')
+      return existing.present ? existing.value : undefined
+    },
+  }
+  return ctx
+}
+
+{
+  const owner = { guarded: true, external: true }
+  const ctx = fakeCtx({ present: true, value: owner })
+  const outcome = mountPruner(ctx, {})
+  check(outcome.provided === false, 'an existing owner stops this plugin from providing toolResultPruner')
+  check(String(outcome.reason).includes('already owned'), 'the skip reason names the existing owner')
+  check(ctx.provided.length === 0, 'no duplicate provide() reaches cordis (cordis would throw at index.js:1400)')
+  check(registeredPrunerCount() === 0, 'a skipped mount leaves the registry empty')
+}
+
+{
+  const ctx = fakeCtx({ present: false })
+  const outcome = mountPruner(ctx, {})
+  check(outcome.provided === true, 'an empty scope lets this plugin provide the pruner')
+  check(ctx.provided.length === 1 && ctx.provided[0] === 'toolResultPruner', 'the provided name is toolResultPruner')
+  check(registeredPrunerCount() === 1, 'the mount publishes itself to the registry')
+  outcome.dispose?.()
+  check(registeredPrunerCount() === 0, 'disposing the mount clears the registry entry')
+}
+
+{
+  const ctx = fakeCtx({ present: false, throws: true })
+  const outcome = mountPruner(ctx, {})
+  check(outcome.provided === false, 'an unreadable scope fails closed instead of registering twice')
+  check(String(outcome.reason).includes('cannot be verified'), 'the skip reason says ownership could not be verified')
+  check(ctx.provided.length === 0 && registeredPrunerCount() === 0, 'a failed-closed mount writes nothing')
+}
+
 console.log(failed === 0 ? 'M3 ALL PASS' : 'M3 FAILED: ' + failed)
 if (failed > 0) process.exitCode = 1

@@ -141,6 +141,8 @@ export function apply(ctx: Context, config: Config = {}): void {
         after: Math.max(0, outcome.before - outcome.removed),
         shape: outcome.shape,
         collapsed: outcome.collapsed,
+        protectedExternal: outcome.protectedExternal,
+        externalOwner: outcome.externalOwner,
       })
       return outcome.decision
     },

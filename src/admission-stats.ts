@@ -29,9 +29,13 @@ export interface AdmissionStats {
   linesCollapsed: number
   /** Lines collapsed in the most recent condensation. */
   lastCollapsed: number
+  /** Results left alone because another plugin owns the payload. */
+  protectedExternal: number
+  /** Owner of the most recent protected payload. */
+  lastExternalOwner: string
 }
 
-const state: AdmissionStats = { checked: 0, truncated: 0, charsRemoved: 0, lastTool: '', lastBefore: 0, lastAfter: 0, shapes: { content: 0, value: 0, bare: 0, blocked: 0 }, condensed: 0, linesCollapsed: 0, lastCollapsed: 0 }
+const state: AdmissionStats = { checked: 0, truncated: 0, charsRemoved: 0, lastTool: '', lastBefore: 0, lastAfter: 0, shapes: { content: 0, value: 0, bare: 0, blocked: 0 }, condensed: 0, linesCollapsed: 0, lastCollapsed: 0, protectedExternal: 0, lastExternalOwner: '' }
 
 /** Record one decision. */
 export function recordAdmission(outcome: {
@@ -44,9 +48,17 @@ export function recordAdmission(outcome: {
   shape: 'content' | 'bare' | 'value' | 'blocked'
   /** Repeated lines collapsed by this decision. */
   collapsed?: number
+  /** Whether another plugin owns the payload, so nothing was rewritten. */
+  protectedExternal?: boolean
+  /** Which owner was detected. */
+  externalOwner?: string
 }): void {
   state.checked += 1
   state.shapes[outcome.shape] += 1
+  if (outcome.protectedExternal === true) {
+    state.protectedExternal += 1
+    state.lastExternalOwner = outcome.externalOwner ?? 'external'
+  }
   if (!outcome.changed) return
   state.truncated += 1
   state.charsRemoved += outcome.removed
@@ -84,6 +96,9 @@ export function formatAdmissionStats(): string {
   }
   if (s.condensed > 0) {
     lines.push('  condensation: ' + s.condensed + ' results · ' + s.linesCollapsed.toLocaleString('en-US') + ' repeated lines collapsed')
+  }
+  if (s.protectedExternal > 0) {
+    lines.push('  left alone (other plugin owns the payload): ' + s.protectedExternal + ' result(s), last: ' + s.lastExternalOwner)
   }
   if (s.truncated > 0) {
     const how = s.lastCollapsed > 0 ? ' (dedupe ' + s.lastCollapsed + ' lines)' : ''

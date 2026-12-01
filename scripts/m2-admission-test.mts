@@ -188,5 +188,41 @@ const probeLines = Array.from({ length: 400 }, (_, i) => 'P' + String(i + 1).pad
   check('error tail window larger', !ok.changed || !err.changed || tailOf(err) > tailOf(ok))
 }
 
+// 12. guard: another plugin's spill locator is a pointer, never a candidate
+{
+  const body = 'L'.repeat(30000)
+  const spill = ' [save-token #c1e5 compressed: 1,985 -> 522 bytes (~74% smaller). Need any omitted detail? Call the save_token_expand tool with id "c1e5", or read the FULL ORIGINAL at: C:/tmp/spill.txt ]'
+  const result = { isError: false, content: [{ type: 'text', text: body + spill }] }
+  const out = admitResult({ name: 'run_code' }, result as any, { kind: 'accept' } as any, { config: cfg })
+  const text = ((out.decision as any).content?.[0]?.text ?? '') as string
+  check('a save-token spill locator is never rewritten', out.changed === false, String(out.changed))
+  check('the protected decision stays bare, so the harness uses the result content as-is', (out.decision as any).content === undefined)
+  check('the guard labels the protection', out.protectedExternal === true && String(out.externalOwner).includes('save-token'))
+}
+
+// 13. guard: provider-side markers are pointers too
+{
+  const text = '[±17650 chars] ' + 'M'.repeat(30000)
+  const out = admitResult({ name: 'run_code' }, { isError: false, content: [{ type: 'text', text }] } as any, { kind: 'accept' } as any, { config: cfg })
+  check('a provider compress marker blocks the rewrite', out.changed === false && out.protectedExternal === true)
+}
+
+// 14. guard: non-text blocks are untouched (thinking stays the reasoning owner's)
+{
+  const thinking = { type: 'thinking', thinking: 'T'.repeat(30000) }
+  const text = { type: 'text', text: 'X'.repeat(30000) }
+  const out = admitResult({ name: 'run_code' }, { isError: false, content: [thinking, text] } as any, { kind: 'accept' } as any, { config: cfg })
+  const blocks = ((out.decision as any).content ?? []) as any[]
+  check('a thinking block survives byte-identical', blocks[0] === thinking)
+  check('the text block beside it is still bounded', blocks.length >= 2 && codePointLength(blocks[blocks.length - 1].text) < 30000)
+}
+
+// 15. condense: non-text payloads cost nothing and change nothing
+{
+  const thinking = { type: 'thinking', thinking: 'r\n'.repeat(500) }
+  const out = condenseContent([thinking as any], DEFAULT_CONDENSE)
+  check('condense leaves a thinking block identical', out.content[0] === thinking && out.touched === false)
+}
+
 console.log(failures === 0 ? 'M2 ALL PASS' : 'M2 FAILURES: ' + failures)
 if (failures > 0) process.exitCode = 1

@@ -221,12 +221,70 @@ export const name = 'context-editor-pruner'
 /** The pruner prices every shadowed node, so the meter is required. */
 export const inject = ['tokenMeter']
 
+/** Outcome of trying to become this scope's `toolResultPruner` provider. */
+export interface PrunerMountOutcome {
+  /** Whether this plugin provided the service. */
+  readonly provided: boolean
+  /** Why the mount stayed out of the way, when it did. */
+  readonly reason?: string
+  /** Registry deregistration; present only when the mount provided the service. */
+  dispose?(): void
+}
+
 /**
- * Provide `toolResultPruner` in the mounting scope.
+ * Warn through whatever logging shape the host context offers.
+ * @param ctx - mounting context.
+ * @param message - text to log.
+ */
+function warn(ctx: any, message: string): void {
+  const logger = typeof ctx?.logger === 'function' ? ctx.logger('context-editor-pruner') : ctx?.logger
+  if (typeof logger?.warn === 'function') {
+    logger.warn(message)
+    return
+  }
+  console.warn(message)
+}
+
+/**
+ * Look up any pruner already visible from this context.
+ * @param ctx - mounting context.
+ */
+function inspectOwner(ctx: any): { ok: boolean; value?: unknown; error?: string } {
+  const lookup = ctx?.get
+  if (typeof lookup !== 'function') return { ok: true }
+  try {
+    return { ok: true, value: lookup.call(ctx, 'toolResultPruner') }
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) }
+  }
+}
+
+/**
+ * Provide `toolResultPruner` only when this scope has no provider yet.
+ *
+ * Why: cordis keeps one implementation per isolate key and throws
+ * `service "toolResultPruner" has been registered at <fiber>`
+ * (cordis/lib/index.js:1400) on a second provide. In a co-install profile
+ * dsh-live-compact may already own the service (docs/08-plugin-coordination.md §3.2),
+ * so a duplicate has to be a clean stand-down, not a boot-time activation error.
  * @param ctx - composed plugin context.
  * @param config - pruning budgets from the profile patch.
  */
-export function apply(ctx: any, config: PruneConfig = {}): void {
+export function mountPruner(ctx: any, config: PruneConfig = {}): PrunerMountOutcome {
+  const owner = inspectOwner(ctx)
+  if (!owner.ok) {
+    const reason =
+      'toolResultPruner ownership cannot be verified in this scope (' +
+      (owner.error ?? 'unknown error') +
+      '); refusing to register a second provider'
+    warn(ctx, 'context-editor-pruner: ' + reason)
+    return { provided: false, reason }
+  }
+  if (owner.value !== undefined && owner.value !== null) {
+    const reason = 'toolResultPruner is already owned by another provider in this scope; this plugin stands down'
+    warn(ctx, 'context-editor-pruner: ' + reason)
+    return { provided: false, reason }
+  }
   const meter = ctx.tokenMeter
   const service = createPruner({ estimateMessage: (message) => meter.estimateMessage(message) }, config)
   ctx.provide('toolResultPruner', service)
@@ -239,6 +297,16 @@ export function apply(ctx: any, config: PruneConfig = {}): void {
       yield unregister
     }, 'context-editor-pruner: registry')
   }
+  return { provided: true, dispose: unregister }
+}
+
+/**
+ * Mount the pruner: provide it, or stand down when another plugin owns it.
+ * @param ctx - composed plugin context.
+ * @param config - pruning budgets from the profile patch.
+ */
+export function apply(ctx: any, config: PruneConfig = {}): void {
+  mountPruner(ctx, config)
 }
 
 /** Plugin object: the loader reads `inject` off the default export after unwrapping. */

@@ -19,6 +19,7 @@
 import type { PostToolDecision, ToolExecution, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import { DEFAULT_CONDENSE, condenseContent } from './condense.ts'
 import type { CondenseConfig } from './condense.ts'
+import { findExternalPointer } from './external.ts'
 import { measureContent, resolveConfig, truncateContent } from './truncate.ts'
 import type { ToolBudget, TruncateConfig } from './truncate.ts'
 
@@ -38,6 +39,10 @@ export interface GuardOutcome {
   readonly before: number
   /** Repeated lines replaced by a marker. */
   readonly collapsed: number
+  /** Whether another plugin owns this payload, so the guard left it alone. */
+  readonly protectedExternal: boolean
+  /** Which external owner was detected, when protected. */
+  readonly externalOwner?: string
 }
 
 /** Options for {@link admitResult}. */
@@ -61,17 +66,19 @@ export function admitResult(
   decision: PostToolDecision,
   options: GuardOptions,
 ): GuardOutcome {
-  if (decision.kind !== 'accept') return { decision, changed: false, removed: 0, shape: 'blocked', before: 0, collapsed: 0 }
+  if (decision.kind !== 'accept') {
+    return { decision, changed: false, removed: 0, shape: 'blocked', before: 0, collapsed: 0, protectedExternal: false }
+  }
   // The value-carrying variant re-renders content from the canonical value.
   if ('value' in decision && decision.value !== undefined) {
-    return { decision, changed: false, removed: 0, shape: 'value', before: 0, collapsed: 0 }
+    return { decision, changed: false, removed: 0, shape: 'value', before: 0, collapsed: 0, protectedExternal: false }
   }
 
   const explicit = 'content' in decision && decision.content !== undefined ? decision.content : undefined
   const candidate = explicit ?? result.content
   const shape: AcceptShape = explicit === undefined ? 'bare' : 'content'
   if (candidate === undefined || candidate.length === 0) {
-    return { decision, changed: false, removed: 0, shape, before: 0, collapsed: 0 }
+    return { decision, changed: false, removed: 0, shape, before: 0, collapsed: 0, protectedExternal: false }
   }
 
   const base = resolveConfig(options.config, options.toolBudgets?.[exec.name])
@@ -80,21 +87,28 @@ export function admitResult(
     : base
 
   const before = measureContent(candidate)
+  // A pointer into another plugin's storage is not ours to rewrite: the payload
+  // may be short (already spilled) or huge, and either way the marker is the
+  // only handle the model has.
+  const external = findExternalPointer(candidate)
+  if (external.hit) {
+    return { decision, changed: false, removed: 0, shape, before, collapsed: 0, protectedExternal: true, externalOwner: external.owner }
+  }
   // Condense first: repeated lines are noise, and dropping them keeps the
   // shape of the payload (head, tail, first occurrence of every variant).
   const condensed = condenseContent(candidate, options.condense ?? DEFAULT_CONDENSE)
   const truncated = truncateContent(condensed.content, config)
   const finalContent = truncated.kind === 'truncated' ? truncated.content : condensed.content
   const changed = truncated.kind === 'truncated' || condensed.touched
-  if (!changed) return { decision, changed: false, removed: 0, shape, before, collapsed: 0 }
+  if (!changed) return { decision, changed: false, removed: 0, shape, before, collapsed: 0, protectedExternal: false }
 
   const after = measureContent(finalContent)
-  if (after >= before) return { decision, changed: false, removed: 0, shape, before, collapsed: 0 }
+  if (after >= before) return { decision, changed: false, removed: 0, shape, before, collapsed: 0, protectedExternal: false }
 
   const next: PostToolDecision = {
     kind: 'accept',
     content: [...finalContent],
     ...(decision.additionalContexts === undefined ? {} : { additionalContexts: decision.additionalContexts }),
   }
-  return { decision: next, changed: true, removed: before - after, shape, before, collapsed: condensed.collapsed }
+  return { decision: next, changed: true, removed: before - after, shape, before, collapsed: condensed.collapsed, protectedExternal: false }
 }
