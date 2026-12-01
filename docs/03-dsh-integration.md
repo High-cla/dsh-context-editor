@@ -102,32 +102,25 @@ Bundle 基础形态：package.json 声明 dsh.bundle.patch；cordis.patch.yml �
 
 ## 配置建议
 
-概念配置（实际字段必须同步实现 Config schema）：
+以下是当前 `src/index.ts` 入口实际接受的配置字段，不包含尚未实现的规划项：
 
-    mode: balanced
-    admission:
-      enabled: false # save-token is the owner in the audited co-install profile
-      defaultThresholdChars: 8192
-      headChars: 4096
-      tailChars: 1024
-      preserveErrors: true
-      preserveStructuredBlocks: true
-    delivery:
-      unknownMeansDelivered: true
-    compactionOwner: external # exactly one of billion-context or dsh-live-compact; no local M4 engine
-    manual:
-      enabled: true
-      requirePreview: true
-      allowHistoricalRewrite: false
-    tokenMeter:
-      providerUsageFirst: true
-      estimator: model-tokenizer
-    audit:
-      enabled: true
-      storeContent: false
-      retentionDays: 90
+```yaml
+admission:
+  enabled: false # save-token owns this seam in the audited co-install profile
+  thresholdChars: 8192
+  headChars: 4096
+  tailChars: 1024
+  toolBudgets:
+    grep: { thresholdChars: 4096, headChars: 2048, tailChars: 512 }
+    read: { thresholdChars: 24576, headChars: 16384, tailChars: 2048 }
 
-M2 仅在 save-token 缺席且用户显式选择 Context Editor 为唯一 admission writer 时设为 true。Cache-safe mode 下 allowHistoricalRewrite 必须强制 false；Billion Context active 且 range mapping 未验证时，即使 Force 也不得写。
+manual:
+  contextAuthority: unknown
+```
+
+`manual.contextAuthority` 只接受 `unknown`、`billion-context`、`dsh-surface`。默认 `unknown` 时只允许预览，不允许提交；只有运维人员确认 Billion Context 对当前 profile/session 未接管 provider context 后，才可显式设置 `dsh-surface`。运行时正证据仍优先于该声明，且 `--force` 不能绕过保护。
+
+M2 仅在 save-token 缺席且用户显式选择 Context Editor 为唯一 admission writer 时设为 true。Live compact owner、token meter provenance、audit retention 等其余选项属于后续配置设计，不应写入当前 patch，直到对应 Config schema 和代码实现落地。
 
 ## UI 与命令
 
