@@ -16,6 +16,7 @@ import type { PruneResult, PrunerService } from './pruner.ts'
 import { formatAdmissionStats } from './admission-stats.ts'
 import { formatOutline, runOutline } from './outline.ts'
 import { sessionCwd } from './session-view.ts'
+import { truncateContextAfterMessage } from './truncate-session.ts'
 import { formatProviderLine, formatProviderReading } from './provider-status.ts'
 import type { ProviderContextReading } from './provider-status.ts'
 
@@ -152,7 +153,7 @@ export function createPruneCommand(deps: PruneCommandDeps): {
 } {
   return {
     name: PRUNE_COMMAND,
-    description: 'Preview and commit a guarded prune of tool results (M5)',
+    description: 'Preview/prune tool results or truncate later turns from the current context (M5)',
     input: { hint: '[preview [--all]] | admission | provider | outline <path> [--lang ts] [--limit N] | apply <revision> [ids|all] [--force]' },
     handler(invocation: CommandInvocation): CommandResult | Promise<CommandResult> {
       const agent = (invocation as unknown as { agent?: unknown }).agent
@@ -192,6 +193,42 @@ export function createPruneCommand(deps: PruneCommandDeps): {
             ? { kind: 'success', text: formatOutline(result) }
             : { kind: 'error', text: 'context-prune: outline failed — ' + result.message },
         )
+      }
+
+      // One click on a completed-turn action explicitly chooses this boundary.
+      // This path edits only the current model-visible surface; it never forks.
+      if (verb === 'truncate-message') {
+        const messageId = words[1]
+        if (messageId === undefined || words.length !== 2) {
+          return { kind: 'error', text: 'context-prune: truncate-message needs one completed Assistant message id.' }
+        }
+        const writeBlockReason = deps.writeBlockReason?.(agent, session)
+        if (writeBlockReason !== undefined) {
+          return { kind: 'error', text: 'context-prune: truncate refused — ' + writeBlockReason + ' Nothing was written.' }
+        }
+        try {
+          const result = truncateContextAfterMessage(session as never, messageId)
+          if (!result.truncated) {
+            return {
+              kind: 'success',
+              text: `context unchanged: turn ${result.turn} is already the end of the model-visible context; nothing was written.`,
+            }
+          }
+          return {
+            kind: 'success',
+            text: [
+              `truncated current Session after turn ${result.turn} · kept that turn and its prefix`,
+              `removed ${result.removedMessages} model-visible message(s) across ${result.removedNodes} surface node(s) · approximately ${num(result.removedChars)} characters`,
+              `surface replacement seq ${result.replacementSeq}; the append-only transcript remains stored, but the removed suffix is omitted from subsequent model requests`,
+              'the next request may have a lower provider prefix-cache hit beyond the truncation point.',
+            ].join('\n'),
+          }
+        } catch (error) {
+          return {
+            kind: 'error',
+            text: 'context-prune: truncate refused — ' + (error instanceof Error ? error.message : String(error)) + ' Nothing was changed.',
+          }
+        }
       }
 
       // Answer a bad verb with the usage line: resolving the pruner first would

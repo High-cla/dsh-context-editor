@@ -17,12 +17,18 @@
 ### M4 — Live Compact（不自研，改为集成验收）
 不实现第二套 CompactionEngine。由 Billion Context 或 dsh-live-compact 单一负责自动历史压缩；本项目实现 owner/status diagnostics、provider-vs-surface 计量区分及冲突 fail-closed。
 
-### M5 — Manual Prune UI/Command ✅ 命令形态 + 外部所有权闸门（见 ADR 0003 / 0004）
+### M5 — Manual Prune UI/Command ✅ 工具结果裁剪 + 回合尾部原地截断 + 外部所有权闸门
 实现逐条/多选/完整组/整会话候选预览、确认、revision CAS、native surface replacement、Force 风险提示和 post-commit reload。退出条件：stale preview 返回 conflict；UI 不乐观删除；模型可见 projection 与原生读取一致。
 
-已落地：`/context-prune`（预览 + `apply <revision> <ids|all> [--force]`）、`src/planner.ts`（纯规划）、
-`src/session-view.ts`（surface revision，折入交付边界）、`scripts/m5-prune-command-test.mts`（24 项断言）。
-未做：Web GUI 面板与点选交互（需要 client 插件构建），命令的 undo。写操作默认 `manual.contextAuthority: unknown` 并 fail closed；save-token expansion / marker 永不允许手动裁剪。
+已落地：
+- `/context-prune`（预览 + `apply <revision> <ids|all> [--force]`）
+- `src/planner.ts`（纯规划）、`src/session-view.ts`（surface revision，折入交付边界）
+- `scripts/m5-prune-command-test.mts`（24 项断言）及 `src/write-guard.ts`（fail-closed ownership gate）
+- `src/client/index.js`（`conversation.chat.assistant-actions` 回合尾部按钮）
+- `src/truncate-session.ts`（按回合边界截断当前 Session 的模型可见 surface 尾部）
+- `scripts/manual-truncate-test.mts`（回合定位、替换 lineage、跨边界 fail-closed 与重复点击幂等）
+
+Branch 旁按钮将 slot 提供的 Assistant `messageId` 发给 Host；Host 解析所属 `turn/end`，并在当前 Session 中以空 `system/message` surface replacement 替换该回合之后的连续尾部。**不调用 fork、不创建 child、不切换对话**。Session 日志仍 append-only，聊天转录仍可见；只改变后续模型请求的可见上下文。若现有压缩节点同时包含边界两侧的来源，操作拒绝执行以免误删选中回合。点击本身即确认边界，不再弹预览/二次确认；写入仍受 `manual.contextAuthority` 外部所有权闸门保护。
 
 ### M6 — Memory distillation（暂缓）
 不再默认实现第二套长历史摘要/记忆后端。先复用 Billion Context 的层级 compress/decompress；仅当有明确的结构化项目状态缺口时，再以独立 adapter RFC 评估，不复制其 transcript compression。
@@ -37,6 +43,8 @@ Planner：活动回合/pending tool call reject；tool group 不平衡 reject；
 
 Replacement：surfaceOp 精确三键；start/end 必须在 surface；按 surface order 处理非单调 seq；sourceEventSeqs 覆盖所有被替换节点；不生成不合法 assistant/message replacement；重复 operationId 不产生二次裁剪。M5 还必须验证 Billion Context owner gate，且排除 save_token_expand 与 spill marker。
 
+Client action wiring：验证 lazy-CJS bundle 注册 ID、slot 名称、排序、当前 Session + Assistant messageId 的 Remote Command 参数，以及 no-fork/no-navigation。回合截断测试验证已完成回合定位、保留前缀、屏蔽连续尾部、复用 replacement lineage 与跨边界压缩 fail-closed。此脚本只测 wiring contract，不声称真实浏览器布局或完整 React 点击流程已通过。
+
 ## 集成测试
 
 使用真实 DSH 依赖版本和隔离 DSH_HOME/profile：
@@ -49,7 +57,8 @@ Replacement：surfaceOp 精确三键；start/end 必须在 surface；按 surface
 7. Agent idle 时预览并提交一次 manual prune。
 8. 重新打开 session，确认 surface projection 一致。
 9. 运行 fork/resume/retry/cancel 并发场景。
-10. 禁用插件，确认原生 DSH 正常运行。
+10. 在 Web UI 中检查回合尾部按钮与 Branch 同行、单击后当前 Session 的模型可见上下文截断、聊天日志保留、写入 gate 和跨边界压缩拒绝。
+11. 禁用插件，确认原生 DSH 正常运行。
 
 ## Cache regression tests
 
