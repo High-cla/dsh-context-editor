@@ -1,0 +1,144 @@
+# 03. DSH 插件集成与配置
+
+## 版本证据边界
+
+DSH customize-dsh 资料记录的上游快照为 0.2.2-rc.2（2026-11-13 核验），属于预发布版本；不能据此断言用户环境就是该版本。
+
+实现前收集：
+
+    dsh --version
+    node --version
+    dsh --profile <profile> --dump-config
+    dsh --profile <profile> plugin list
+
+并核对官方 config-catalog、publish plugin guide、compaction/session subsystem 文档及实际安装包源码。不能仅凭 semver 或版本号推断 hook/service 存在。
+
+## 推荐包形态
+
+    dsh-context-editor/
+      package.json
+      cordis.patch.yml
+      index.js
+      src/
+        admission-guard.js
+        guarded-pruner.js
+        delivery.js
+        candidate-planner.js
+        truncate.js
+        token-meter.js
+        compact-coordinator.js
+        manual-prune.js
+        audit-store.js
+        config.js
+        ui/
+      test/
+        unit/
+        integration/
+        fixtures/
+
+最小 package manifest 概念：
+
+    {
+      "name": "dsh-context-editor",
+      "version": "0.1.0",
+      "type": "module",
+      "main": "index.js",
+      "files": ["index.js", "src", "cordis.patch.yml"],
+      "engines": { "dsh": "目标版本范围" },
+      "dsh": { "bundle": { "patch": "./cordis.patch.yml" } }
+    }
+
+Function plugin 的 Loader exports 按官方规范导出 name、inject（需要依赖时）、Config（interface/schema）和 apply。不要自行增加未经确认的生命周期导出。
+
+## Cordis seams
+
+### Admission guard
+
+使用 agent scope 的 tools/post-execute waterfall。先 await next()；尊重前序 block/accept；只修改 waterfall 明确允许修改的 value/content 字段；不直接修改 exec 对象，不 append session event；异常时返回原决策；子派发工具行为需核对 includeNested 与真实 event shape。
+
+概念伪代码（字段与签名必须以当前 DSH 类型为准）：
+
+    ctx.on("tools/post-execute", async (exec, result, next) => {
+      const decision = await next()
+      if (decision.kind !== "accept") return decision
+      if (decision.value) return decision
+      if (isErrorResult(result)) return decision
+      const replacement = truncateByToolPolicy(exec, result)
+      return replacement ? { ...decision, value: replacement } : decision
+    })
+
+### Guarded service
+
+dsh-compaction-basic 从 toolResultPruner 读取服务。官方 cache-safe-tool-result 参考实现采用同 scope service replacement：
+
+1. dump-config 找到内置 pruner row 的实际 id/name/scope。
+2. 在用户拥有的 profile cordis.patch.yml 禁用原 row。
+3. 插入自定义 plugin row，提供兼容 toolResultPruner service。
+4. 确认服务与消费者在相同 Cordis scope 可见。
+5. 验证重复 provide 会按预期 fail loud。
+
+不要假设 isolate scope 能访问父级 service；不要通过改写 node_modules 替换官方实现。
+
+### Compaction coordinator
+
+优先调用 DSH 提供的 compactRegion/compaction service，而非复制内部 checkpoint 写入流程。官方文档要求 compact region：start/end 为 surface seq 边界；范围两端 tool pairing balanced；assistant tool call/result 组完整；session 非活动；传递 AbortSignal；replacement user message 使用事务提供的官方 compactCheckpointSource 与 CompactionId。
+
+纯 deterministic prune 不需要模型摘要，不应为了调用 compactRegion 而生成无意义 summary。
+
+### Manual surface editor
+
+手动裁剪应调用当前 DSH session 支持的 append/replacement API。事件日志是 append-only；不要物理删除旧事件。surface event type、surfaceOp、sourceEventSeqs 必须通过目标版本类型和 API 校验。
+
+## Profile wiring
+
+Bundle 基础形态：package.json 声明 dsh.bundle.patch；cordis.patch.yml 用 bundle package name 引用入口；profile 的 dsh.profile.bundles 管理安装依赖；用户层 patch 在 bundle layers 后应用，可用于受控替换内置 pruner row。
+
+安装示例：
+
+    dsh plugin --profile web add dsh-context-editor
+    dsh --profile web --dump-config
+
+仅安装 bundle 不等于完成 service row 替换。必须验证 dump-config 中原内置 row 已禁用、自定义 row 已注册且 scope 正确。
+
+## 配置建议
+
+概念配置（实际字段必须同步实现 Config schema）：
+
+    mode: balanced
+    admission:
+      enabled: true
+      defaultThresholdChars: 8192
+      headChars: 4096
+      tailChars: 1024
+      preserveErrors: true
+      preserveStructuredBlocks: true
+    delivery:
+      unknownMeansDelivered: true
+    liveCompact:
+      enabled: true
+      minSavingsTokens: 1200
+      keepRecentTurns: 3
+      neverCrossCheckpoint: true
+    manual:
+      enabled: true
+      requirePreview: true
+      allowHistoricalRewrite: false
+    tokenMeter:
+      providerUsageFirst: true
+      estimator: model-tokenizer
+    audit:
+      enabled: true
+      storeContent: false
+      retentionDays: 90
+
+Cache-safe mode 下 allowHistoricalRewrite 必须强制 false。
+
+## UI 与命令
+
+初期优先使用 DSH 已公开的工具、slash command 或插件 UI 扩展点，不假设 Web UI 有与 OpenCode 相同的可注入面板。UI 扩展能力需从目标版本 host plugin metadata 和官方示例确认。
+
+建议先交付 /context（只读统计与候选预览）、/context prune（预览并提交用户选择）、/context compact（安全旧区间 live compact）、/context audit（最近操作与 token 变化）。若目标 DSH 没有稳定 UI API，返回结构化 Markdown，不注入私有前端框架。
+
+## 配置生效和回滚
+
+普通 Config 通过 profile patch；volatile Config 使用 DSH Settings API；bundle 列表使用 dsh plugin --profile <name> add/remove。安装/更新前备份 profile package.json、cordis.patch.yml。回滚恢复内置 pruner row 和原 bundle 列表，不只是删除 package。
