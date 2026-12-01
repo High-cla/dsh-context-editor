@@ -92,9 +92,11 @@ DSH compaction-basic 通过 Cordis service toolResultPruner 取得裁剪器。�
 
 实现必须精确匹配当前 DSH 内置 pruner 方法契约（核对 pruneContent、pruneSession）；对已交付节点不调用 append、不 rollback、不补偿 replacement；仅对未交付节点允许按官方 surface replacement 协议处理；无法证明状态时 skip；用 dsh --profile <name> --dump-config 验证 row scope；不修改 node_modules/@deepseek-ai/dsh*。
 
-## Live Compact 与 checkpoint spine
+## Live Compact / Billion Context 与 checkpoint spine（外部能力边界）
 
-采用“切点单向推进”，而不是任意窗口滚动重写：
+本节是与外部 compact owner 协同的安全约束，不是本项目 M4 的实现规格。本项目不再实现这一套轮末切片器或层级摘要器：Billion Context active 时由它负责 provider-side 长历史折叠；否则可由 dsh-live-compact 单独负责本地轮末切片。不得让两个引擎同时写同一历史区间。
+
+对外部 owner 的观察/集成必须遵守“切点单向推进”，而不是任意窗口滚动重写：
 
 1. 仅在 assistant turn 完成且没有 pending tool call 时规划。
 2. 从稳定 spine 之后寻找最老的、已完成、工具配对平衡的连续区间。
@@ -109,8 +111,9 @@ DSH compaction-basic 通过 Cordis service toolResultPruner 取得裁剪器。�
 
 ## 手动裁剪语义
 
-- Cache-safe only：仅裁剪 spine 之后、可证明未交付的尾部；无法执行就提示原因。
-- Force historical edit：用户确认后允许替换已交付历史；提示从首个变化 token 起可能 cache miss/尾部重算。
+- Cache-safe only：仅裁剪 spine 之后、可证明未交付且明确归 Context Editor 所有的 DSH surface 尾部；无法执行就提示原因。
+- Force historical edit：用户确认后可能替换已交付历史，提示从首个变化 token 起可能 cache miss/尾部重算；它不能绕过 Billion Context folded-range、Live Compact checkpoint/shadow、save-token locator 或 IoT thinking 的所有权保护。
+- Billion Context active 且 provider range ↔ DSH surface 映射未验证时，M5 写操作（包括 Force）必须拒绝；本地 surface 变短不代表 provider-side 上下文同步变短。
 
 Replacement 约束：start/end 是当前 surface node；范围按 surface 顺序；工具调用组完整平衡；新 event 的 sourceEventSeqs 覆盖所有被 shadow 节点；surfaceOp 精确形状为 { op: "replace", startSeq, endSeq }；replacement event type 必须允许进入 surface；提交后重新读取原生 deriveMessages/session projection。
 
