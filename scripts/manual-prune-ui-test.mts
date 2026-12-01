@@ -11,6 +11,7 @@ const stateWrites = []
 const React = {
   createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
   useState: (initial) => [initial, (next) => stateWrites.push(next)],
+  useRef: (initial) => ({ current: initial }),
 }
 const window = { __ModuleLoader__: { load(entry) { loaderEntry = entry } } }
 
