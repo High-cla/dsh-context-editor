@@ -14,6 +14,8 @@
 | 原子 idle gate | ✅ | `src/turn-cut-gate.ts` |
 | 最小 surface 抽象 | ✅ | `src/surface.ts` |
 | 外部 owner 闸门 | ✅ | `src/write-guard.ts` |
+| 写入格式合法性（turn/step 花括号） | ✅ 2026-12-01 回归修复 | `src/truncate-session.ts` `resolveBracket`、`scripts/session-format-legality-test.mts` |
+| 损坏会话日志修复工具 | ✅ | `scripts/session-log-repair.mts` |
 | 插件入口 | ✅ 只 inject `commands` | `src/index.ts` |
 | M1 Inspector / M2 Admission / M3 Pruner / M6 Outline / M7 Provider / M8 协同守卫 | 🗑 P1 已删除 | 见 §3 底部的删除清单 |
 | M4 Live Compact | ⬜ 不做 | `docs/adr/0001-compaction-ownership.md` |
@@ -28,14 +30,15 @@ cd /d/git/dsh-context-editor && node scripts/check-all.mts
 2026-12-01 实跑（exit 0）：
 
 ```text
-PASS scripts/cut-writer-test.mts           MANUAL TURN TRUNCATION CONTRACT OK
-PASS scripts/turn-cut-safety-test.mts      MANUAL TURN TRUNCATION SAFETY OK
-PASS scripts/session-replace-probe.mts     REPLACE SEMANTICS OK
-PASS scripts/wiring-test.mts               WIRING OK
+PASS scripts/cut-writer-test.mts                 MANUAL TURN TRUNCATION CONTRACT OK
+PASS scripts/turn-cut-safety-test.mts            MANUAL TURN TRUNCATION SAFETY OK
+PASS scripts/session-format-legality-test.mts    SESSION FORMAT LEGALITY OK
+PASS scripts/session-replace-probe.mts           REPLACE SEMANTICS OK
+PASS scripts/wiring-test.mts                     WIRING OK
 ALL CHECKS PASS
 ```
 
-四套脚本都**直接驱动真实安装的 DSH 包**（`scripts/wiring-test.mts` 用绝对 file URL 指向
+五套脚本都**直接驱动真实安装的 DSH 包**（`scripts/wiring-test.mts` 用绝对 file URL 指向
 `C:/Users/11/AppData/Roaming/npm/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/*`），
 不依赖本仓库 `node_modules`，因此 clone 后即可跑。
 
@@ -57,7 +60,9 @@ cd /d/git/dsh-context-editor && node scripts/wiring-test.mts   # 装载证据
 | `src/write-guard.ts` | `manual.contextAuthority` fail-closed 闸门 |
 | `src/client/index.js` | `conversation.chat.assistant-actions` 剪刀按钮（lazy-CJS，remote.commands） |
 | `cordis.patch.yml` | bundle patch：只含 `manual.contextAuthority: unknown` |
-| `scripts/check-all.mts` | 一键跑 4 套检查 |
+| `scripts/check-all.mts` | 一键跑 5 套检查 |
+| `scripts/session-format-legality-test.mts` | 持久化格式回归：写入后的日志必须能被安装版 `assertReleasedV4Relationships` 重放（带反证） |
+| `scripts/session-log-repair.mts` | 修复「写入落在花括号外」而损坏的会话日志（默认 dry-run，`--apply` 才写，原文件保留 `.before-repair`） |
 | `scripts/cut-writer-test.mts` | 写入契约：前缀保留、replacement 形状、幂等、跨边界拒绝、未知 id |
 | `scripts/turn-cut-safety-test.mts` | 限界 + 回执 + 命令拒绝分支 + gate 四步 |
 | `scripts/session-replace-probe.mts` | 真实 `Session`/`llm` 的 replacement 语义 |
@@ -99,6 +104,9 @@ cd /d/git/dsh-context-editor && node scripts/wiring-test.mts   # 装载证据
     因为薄壳 junction 让内置包名解析到我们的代码，「能被解析」不等于「该接管」（2026-12-01 加）。
 13. **外部 pointer 一律不改写**：`[save-token #…]`、`save_token_expand`、`[±N chars]`、`[live-compact …]`
     出现即跳过折叠/截断（`src/external.ts`，M2 与 M5 两层）。指向别人存储的指针一旦被切掉就无法恢复。
+9. **surface replacement 必须落在打开的 turn/step 里**：`system/message` / `developer/message` / `assistant/attempt`
+   三类只有「匹配 open turn 且 open step」才合法（`dsh-session-format-v3-to-v4/src/relationships.ts:87`）。运行期不看花括号、重载看——
+   在空闲状态直接追加会写坏会话（2026-12-01 事故，见 §6.7）。要写就开 maintenance turn，或沿用日志尾部已打开的 turn/step。
 8. **没有 delivered 标记**：交付边界只能由 log-only 的 `request/header` 快照推导，
    状态必须是 delivered / undelivered / **unknown** 三值，unknown 一律 fail closed。
 
@@ -292,6 +300,39 @@ WIRING OK
 
 profile 实测启用清单（`package.json` `dsh.profile.bundles`）：`billion-context` / `dsh-live-compact` / `dsh-plugin-save-token` / `dsh-plugin-iot-thinking` 四个协同对象都在 bundles 中，即全部处于启用状态；IoT 依赖为 `link:D:/git/IoT-items-of-thoughts/dsh-plugin-iot-thinking@0.2.0`。
 
+### 6.7 会话存储损坏与修复（2026-12-01，已闭合）
+
+**现象**：重启后 DSH 报
+
+```text
+历史加载失败：stored session "session-69a88110-5001-4c97-aca6-ec65a88e46bf" is corrupt:
+stored log is corrupt: SessionFormatError: system/message does not match an open turn and step
+(raw log: C:\Users\11\.dsh\sessions\--D-git--\session-69a88110-5001-4c97-aca6-ec65a88e46bf\session.v4.jsonl.zstd)（gateway/internal）
+```
+
+**根因**：tombstone（`seq 5306`）追加在 `turn/end`（`seq 5299`，turn 71）之后、下一轮 `turn/start`（`seq 5309`）之前——日志里没有 open turn/step。运行期 `dsh-session` 的 surface 校验不看花括号，所以 append 成功；重载走 `dsh-session-format-v3-to-v4`，在校验器里直接抛错，整个会话不可加载。
+
+**证据**：`dsh-session-format-v3-to-v4/src/relationships.ts:87`（lib `index.js:574`）`if (this.turn === null || this.step === null || data["turn"] !== this.turn || data["step"] !== this.step) throw new SessionFormatError(...)`；README `:240` 要求 `system/message`/`developer/message`/`assistant/attempt` 匹配 open turn **和** step，`:239` 说明 `tool/result` 替换只需 open turn；`:225` 五种 surface 类型都要求 `surfaceOp`。对原始日志调用 `assertReleasedV4Relationships` 复现同一错误，对修复后日志返回 OK。
+
+**会话修复**：`scripts/session-log-repair.mts`（默认 dry-run）——删掉花括号外的 replacement，其后事件 `seq` 全部 -1，`Seq` 结尾的引用字段同步平移，然后三方校验（结构 + 安装版 relationships + zstd round-trip）通过才 `--apply`。实跑记录：
+
+```text
+events: 5319 last seq 5318
+out-of-bracket replacements: 5306
+installed validator, before repair: system/message does not match an open turn and step
+after repair: 5318 events, last seq 5317
+written: ...session.v4.jsonl.zstd (5318 events)
+backup: ...session.v4.jsonl.zstd.before-repair
+installed relationships validator: OK
+```
+
+另有一份更早的应急备份 `C:/Users/11/.dsh/backup-2026-12-01-p1/session-69a88110.corrupt.jsonl.zstd`（损坏态，3398693 字节 / 5320 行）。**代价**：会话回到截断前状态，那次截断需要重新点击。
+
+**代码修复**：`src/truncate-session.ts` 新增 `resolveBracket(session)` —— 日志尾部已有 open turn+step（崩溃/续跑留下）就直接写进去；都没有则开一个 maintenance turn（`turn/start` + `step/start`，序号 = 日志最大 turn + 1），写完 `step/end` + `turn/end`；有 turn 却无 step → 拒绝。tombstone 本身仍是空 `content` 的 `system/message`，DSH 投影直接丢弃（`dsh-session/lib/index.js:226`）。
+
+**回归**：`scripts/session-format-legality-test.mts` —— 构造合法 V4 日志 → 截断 → 安装版 `assertReleasedV4Relationships` 重放；并带反证：把同一 replacement 写在花括号外必须抛 `does not match an open turn and step`。已注册进 `scripts/check-all.mts`（5 套）。
+
+**真实数据复核**：修复后的真实日志 + 固定 writer 的 5 个事件（maintenance turn 73，tombstone 覆盖 `5311`–`5315` 四个 surface 节点）交给安装版校验器 → `OK`。
 ## 7. 环境陷阱（本机实测，踩过）
 
 - 直连 GitHub 被重置：`git -c http.proxy=http://127.0.0.1:7890 clone ...`
@@ -310,6 +351,9 @@ profile 实测启用清单（`package.json` `dsh.profile.bundles`）：`billion-
 - `cordis:group` 带 `isolate` 时是**后代 realm**：组内服务对 root ctx 与 `agent.ctx` 都不可见，
   跨组共享只能走进程级登记表（`src/registry.ts`）。别指望 `ctx.get` 能穿过去。
 - 改了 `src/*.ts` 后必须重启 GUI 才生效（patch reload 只重读 YAML）。
+- **运行期通过 ≠ 重载通过**：写 Session 日志的功能必须用安装版 `assertReleasedV4Relationships` 重放整份日志才算验证过；
+  只断言「append 成功 / surface 变了」会漏掉格式合法性（2026-12-01 事故的直接教训）。
+- 改 `C:/Users/11/.dsh/sessions/*/session.v4.jsonl.zstd` 前先 `cp` 备份，并用 `zstd -dc` 看内容；写回时先写临时文件再 `rename`（DSH 持有文件时 rename 会失败，正是安全信号）。
 
 ## 8. Git 状态
 

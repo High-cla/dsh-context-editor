@@ -157,7 +157,9 @@ const invocation = { agent: { session: gateSession.session }, rawInput: 'truncat
   const result = await command.handler(invocation as never)
   assert.equal(result.kind, 'success', result.text)
   assert.match(result.text, /operation [0-9a-f]{16}/, 'the receipt is printed for audit')
-  assert.equal(gateSession.session.log.length, 5, 'exactly one replacement is appended through the gate')
+  // The replacement is legal only inside an open turn and step, so a maintenance
+  // bracket is opened and closed around it (see scripts/session-format-legality-test.mts).
+  assert.equal(gateSession.session.log.length, 9, 'one maintenance bracket plus the replacement is appended through the gate')
 }
 
 // --- 6. the gate itself: status, queued input, then the atomic phase ------

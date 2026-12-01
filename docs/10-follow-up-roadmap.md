@@ -47,7 +47,9 @@
 - 第 3 项已落地。`truncateContextAfterMessage(session, messageId, limits?)` 增加 `maxLineageDepth 32` / `maxSurfaceNodes 20000` / `maxElapsedMs 750`（可注入；测试用 3 / 10 / 0 分别证明拒绝且零写入）。
 - 第 4 项已落地。结果携带 `operationId`（sha256 前 16 位，绑定 messageId、`turn/end` seq、assistant seq、节点数、写入前 `surfaceRevision` 与 replacement seq）；重复点击由「后缀全是空 tombstone」判为 `alreadyCut`，不再追加第二个 replacement。
 - 第 5 项已完成（2026-12-01 真机）。`session-69a88110-…`：按钮点击 → `truncated current Session after turn 70 … replacement seq 5306 … operation 04a45907597b22f2`；存储侧 `seq 5306 = system/message`，`surfaceOp {op:'replace', startSeq:5291, endSeq:5297}`，`sourceEventSeqs [[5291,5294],5297]`（区间编码，5 节点）；append-only 日志保留 5285–5305；无 fork/child。下一请求 bili 侧见 `19 covered id(s) no longer on the wire … client-side deletion/truncation (benign)`，`outbound` 从 315.2KiB 降到 202.7KiB，`cache hit 99.8%`（截断前 0%）。
-- 证据：`scripts/turn-cut-safety-test.mts`（6 组场景，含 gate 自身）与 `scripts/cut-writer-test.mts`（原 `manual-truncate-test.mts`）；P1 后 `node scripts/check-all.mts` → 4 套全绿。
+- 证据：`scripts/turn-cut-safety-test.mts`（6 组场景，含 gate 自身）与 `scripts/cut-writer-test.mts`（原 `manual-truncate-test.mts`）；P1 后 `node scripts/check-all.mts` → 5 套全绿。
+- **第 5 项的惨痛追记（2026-12-01，已修复）**：那次真机截断写坏了会话存储。`system/message` 被追加在两轮之间（无 open turn/step），运行期接受、重载被 `dsh-session-format-v3-to-v4` 拒绝，`session-69a88110-…` 一度无法加载。修复分两半：① `scripts/session-log-repair.mts` 删掉越界 replacement 并重编号（`installed relationships validator: OK`）；② writer 改为把 tombstone 写在 maintenance turn 的 `turn/start`+`step/start`…`step/end`+`turn/end` 里（`resolveBracket`）。新增回归 `scripts/session-format-legality-test.mts`：构造合法 V4 日志 → 截断 → 安装版校验器重放，并带「花括号外写入必须报错」反证。完整证据见 `docs/07-handoff.md` §6.7。
+- 结论修正：P0 第 5 项的验收标准要加上「**重载后会话仍可加载**」——只看下一次 provider 请求不含 suffix 是不够的。
 
 ### P1 — 收敛代码职责，清理历史功能
 

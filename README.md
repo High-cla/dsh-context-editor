@@ -21,6 +21,8 @@
 
 点击某个已完成 Assistant 回合的剪刀按钮 = 选定边界：该回合及之前保留，其后当前 Session 的模型可见 surface 尾部被替换为一个空 `system/message`（`surfaceOp: {op:'replace', startSeq, endSeq}`），`sourceEventSeqs` 完整覆盖被替换节点。
 
+写入位置必须落在一个**打开的 turn + step** 里（DSH 重载时的格式要求）：空闲时先开一个 maintenance turn，写完立刻关掉；日志尾部本来就有打开的 turn/step 时直接写进去。空 `content` 的 tombstone 不投影给 provider。
+
 DSH append-only 日志与 UI 转录仍然保留；本操作不回滚工具副作用、文件变更、inbox、请求 header/config 或第三方插件账本。无法证明安全（running、排队 input、无原子 gate、lineage 跨边界、超限）时一律拒绝写入，没有 force 绕过。
 
 缓存代价以**保留前缀**与下一次真实 provider usage 为依据：被截断的 suffix 不再发送，不能把它此前的 cache hit 全部记作损失。
@@ -31,7 +33,9 @@ DSH append-only 日志与 UI 转录仍然保留；本操作不回滚工具副作
 cd /d/git/dsh-context-editor && node scripts/check-all.mts
 ```
 
-四套检查：`cut-writer-test`（写入契约/幂等/跨边界拒绝）、`turn-cut-safety-test`（限界 + gate + 命令拒绝）、`session-replace-probe`（真实 Session 替换语义）、`wiring-test`（真实 loader 按裸包名装载）。
+五套检查：`cut-writer-test`（写入契约/幂等/跨边界拒绝）、`turn-cut-safety-test`（限界 + gate + 命令拒绝）、`session-format-legality-test`（写入后的日志能被安装版格式校验器重放）、`session-replace-probe`（真实 Session 替换语义）、`wiring-test`（真实 loader 按裸包名装载）。
+
+写坏过的会话日志可以用 `node scripts/session-log-repair.mts <session.v4.jsonl.zstd> [--apply]` 修（默认只报告，原文件保留 `.before-repair`）。
 
 ## 文档导航
 

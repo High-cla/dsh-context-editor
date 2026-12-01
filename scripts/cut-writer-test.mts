@@ -97,9 +97,17 @@ assert.equal(result.boundarySeq, selectedEnd)
 assert.equal(result.removedNodes, 2)
 assert.equal(result.removedMessages, 2)
 assert.equal(result.removedChars, 'later prompt'.length + 'later answer'.length)
-assert.equal(a.session.log.length, beforeLength + 1)
-const replacement = a.session.log.at(-1)
-assert.equal(replacement.type, 'system/message')
+// A native system/message replacement is only legal inside an open turn and step, so
+// the writer opens a maintenance bracket, writes the tombstone inside it, and closes
+// it again (scripts/session-format-legality-test.mts reloads the result to prove it).
+assert.equal(a.session.log.length, beforeLength + 5)
+const appended = a.session.log.slice(beforeLength)
+assert.deepEqual(appended.map((event) => event.type), ['turn/start', 'step/start', 'system/message', 'step/end', 'turn/end'])
+assert.equal(appended[0].data.turn, 2)
+assert.equal(appended[1].data.step, 1)
+const replacement = appended[2]
+assert.equal(replacement.data.turn, 2)
+assert.equal(replacement.data.step, 1)
 assert.deepEqual(replacement.surfaceOp, { op: 'replace', startSeq: laterUser, endSeq: laterAssistant })
 assert.deepEqual(replacement.sourceEventSeqs, [laterUser, laterAssistant])
 assert.equal(replacement.data.message.role, 'system')
@@ -110,7 +118,7 @@ assert.deepEqual(a.session.surface.nodes, [sys, rewrittenPrefix, selectedAssista
 // itself a model-visible message and does not generate another replacement.
 const repeated = truncateContextAfterMessage(a.session, 'assistant-1')
 assert.equal(repeated.truncated, false)
-assert.equal(a.session.log.length, beforeLength + 1)
+assert.equal(a.session.log.length, beforeLength + 5)
 
 // A compacted node whose sources straddle the selected boundary cannot be
 // split safely, so the operation must fail closed and write nothing.

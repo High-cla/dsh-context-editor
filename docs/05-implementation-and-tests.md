@@ -23,9 +23,13 @@ P1 删除的历史模块：`admission.ts`、`condense.ts`、`external.ts`、`adm
 2. 解析所属 `turn/end`；其后必须还有可分割的尾部，否则 `truncated: false`。
 3. 通过 `sourceEventSeqs` 递归追溯 lineage（深度上限 32，surface 节点上限 20000，时间预算 750ms，可注入覆盖）。
 4. 任一替换节点的来源同时跨边界两侧 → 拒绝（`crosses the selected turn boundary`），零写入。
-5. 写入一个空 `system/message`：`surfaceOp: {op:'replace', startSeq, endSeq}`，`sourceEventSeqs` 覆盖全部被替换节点。JSONL 里它按 DSH 的无损区间编码存成 `[[start,end], …]`（`dsh-session/lib/index.js:1020` 写、`:1048-1072` 读），真机实例：`[[5291,5294],5297]` = 5 个节点。
-6. 回执 `operationId` = sha256 前 16 位，绑定 messageId、`turn/end` seq、assistant seq、节点数、写入前 `surfaceRevision`、replacement seq。
-7. 后缀已全是空 tombstone → `alreadyCut: true`，不再追加第二个 replacement。
+5. **写入位置必须落在一个打开的 turn + step 里。** `system/message` / `developer/message` / `assistant/attempt` 三类 surface 事件只有在「匹配 open turn 且 open step」时合法（`dsh-session-format-v3-to-v4/src/relationships.ts:87`，README `:240`）。空闲状态日志里没有打开的花括号，所以 writer 先用 `turn/start` + `step/start` 开一个 maintenance turn，写入 tombstone 后再 `step/end` + `turn/end` 关掉；若日志尾部本来就留着打开的 turn/step（崩溃/续跑），直接写进去不新开；有 turn 无 step → 拒绝（`a turn is open without an open step`）。判定在 `resolveBracket(session)`（`src/truncate-session.ts`）。
+6. 替换形状：`surfaceOp: {op:'replace', startSeq, endSeq}`，`sourceEventSeqs` 覆盖全部被替换节点。JSONL 里它按 DSH 的无损区间编码存成 `[[start,end], …]`（`dsh-session/lib/index.js:1020` 写、`:1048-1072` 读），真机实例：`[[5291,5294],5297]` = 5 个节点。
+7. tombstone 是空 `content` 的 `system/message`，DSH 投影时直接丢弃（`dsh-session/lib/index.js:226`：`if (event.data.message.content.length === 0) return null`），所以 provider 请求里没有任何残留节点。
+8. 回执 `operationId` = sha256 前 16 位，绑定 messageId、`turn/end` seq、assistant seq、节点数、写入前 `surfaceRevision`、replacement seq。
+9. 后缀已全是空 tombstone → `alreadyCut: true`，不再追加第二个 replacement。
+
+> **2026-12-01 回归（已修复）**：修复前 writer 在**两轮之间**直接 append `system/message`，运行期接受、重载时被拒（`SessionFormatError: system/message does not match an open turn and step`），会话 `session-69a88110-…` 一度无法加载。证据、修复与修复工具见 `docs/07-handoff.md` §6.7，回归检查见 `scripts/session-format-legality-test.mts`（用安装版 `assertReleasedV4Relationships` 重放整份日志）。
 
 ## 3. 安全 gate（`src/turn-cut-gate.ts`）
 
@@ -57,16 +61,18 @@ P1 删除的历史模块：`admission.ts`、`condense.ts`、`external.ts`、`adm
 |---|---|
 | `scripts/cut-writer-test.mts` | 前缀保留/后缀替换、replacement 形状与 `sourceEventSeqs`、重复点击幂等、跨边界压缩节点拒绝、未知 messageId 拒绝 |
 | `scripts/turn-cut-safety-test.mts` | lineage 深度、surface 节点、时间预算；回执与 `alreadyCut`；命令缺 gate / busy / abort / 成功；gate 自身四步 |
+| `scripts/session-format-legality-test.mts` | **持久化格式合法性**：构造一份合法 V4 日志 → 截断 → 用安装版 `assertReleasedV4Relationships` 重放；并带一条反证（同一替换写在花括号外必须报 `does not match an open turn and step`） |
 | `scripts/session-replace-probe.mts` | 真实 `Session` + `llm` 的 surface replacement 语义（`replaceGeneration` / `contentGeneration`） |
 | `scripts/wiring-test.mts` | 真实 `dsh-app-boot` 按裸包名装载 profile、命令注册与注销、依赖延迟到达、`unwrapExports` 保留 `inject` |
 
-最新一次实跑：`PASS cut-writer-test`、`PASS turn-cut-safety-test`、`PASS session-replace-probe`、`PASS wiring-test` → `ALL CHECKS PASS`。
+最新一次实跑（2026-12-01）：`PASS cut-writer-test`、`PASS turn-cut-safety-test`、`PASS session-format-legality-test`、`PASS session-replace-probe`、`PASS wiring-test` → `ALL CHECKS PASS`。
 
 ## 5. 集成验收（未完成项）
 
 1. 在真实 Web profile 重启 GUI，确认剪刀按钮位于 Branch 同组、点击不 fork/不导航。
 2. 截断后发下一条消息，确认真实 provider 请求不含 suffix，同时 transcript 与 append-only log 仍在。
 3. 并发场景：turn 运行中点击、inbox 有排队 input、重复点击、跨边界 compact 节点，均证明零写入。
+4. **重载验证**：截断后重启 DSH，确认会话历史能加载（修复前正是在这一步失败）。等价自动化证据：`scripts/session-format-legality-test.mts`。
 
 ## 6. 验收指标（当前分支）
 

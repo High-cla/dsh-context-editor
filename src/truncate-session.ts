@@ -144,6 +144,45 @@ function isCutTombstone(session: CutSession, seq: number): boolean {
   return message === null || message === undefined || (Array.isArray(message.content) && message.content.length === 0)
 }
 
+/** Where a surface replacement may legally be written: an open turn and step. */
+type WriteBracket =
+  | { readonly kind: 'open'; readonly turn: number; readonly step: number }
+  | { readonly kind: 'opened'; readonly turn: number; readonly step: number }
+  | { readonly kind: 'closed' }
+
+/**
+ * Find the bracket a replacement can be written into.
+ *
+ * Replays turn/step boundaries: an open turn plus open step is reused (a resumed
+ * unfinished tail), nothing open means a maintenance turn can be opened, and an
+ * open turn without a step has nowhere legal for a `system/message`.
+ * @param session - session whose log is replayed; never mutated.
+ */
+function resolveBracket(session: CutSession): WriteBracket {
+  let turn: number | null = null
+  let step: number | null = null
+  let lastTurn = 0
+  for (const event of session.log) {
+    const data = record(event.data)
+    if (event.type === 'turn/start') {
+      step = null
+      turn = typeof data?.turn === 'number' && Number.isSafeInteger(data.turn) ? data.turn : null
+      if (turn !== null && turn > lastTurn) lastTurn = turn
+    } else if (event.type === 'turn/end') {
+      const closed = typeof data?.turn === 'number' && Number.isSafeInteger(data.turn) ? data.turn : null
+      if (closed !== null && closed > lastTurn) lastTurn = closed
+      turn = null
+      step = null
+    } else if (event.type === 'step/start') {
+      step = typeof data?.step === 'number' && Number.isSafeInteger(data.step) ? data.step : null
+    } else if (event.type === 'step/end') {
+      step = null
+    }
+  }
+  if (turn !== null && step !== null) return { kind: 'open', turn, step }
+  if (turn !== null) return { kind: 'closed' }
+  return { kind: 'opened', turn: lastTurn + 1, step: 1 }
+}
 /**
  * Cut the current surface after the completed turn containing messageId.
  *
@@ -293,12 +332,25 @@ export function truncateContextAfterMessage(
     }
   }
 
-  // Replacing the suffix with an empty system node is a legal native surface
-  // replacement. Empty system messages project to no provider message.
+  // A native `system/message` replacement is only legal inside an OPEN turn and
+  // step (dsh-session-format-v3-to-v4/src/relationships.ts:87). Writing it while
+  // idle - between turns - corrupts the stored log: the runtime accepts the
+  // append, then every later start fails with
+  //   SessionFormatError: system/message does not match an open turn and step
+  // so the tombstone is written inside a bracket: the open one when a resumed
+  // tail left it open, otherwise a maintenance turn opened and closed here.
+  const bracket = resolveBracket(session)
+  if (bracket.kind === 'closed') {
+    throw new Error('a turn is open without an open step; refusing to write a surface replacement into it.')
+  }
   const revisionBefore = surfaceRevision(session)
+  if (bracket.kind === 'opened') {
+    session.append('turn/start', { turn: bracket.turn })
+    session.append('step/start', { turn: bracket.turn, step: bracket.step })
+  }
   const replacement = session.append('system/message', {
-    turn,
-    step,
+    turn: bracket.turn,
+    step: bracket.step,
     message: {
       id: randomUUID(),
       role: 'system',
@@ -313,6 +365,10 @@ export function truncateContextAfterMessage(
     },
     sourceEventSeqs: suffix,
   })
+  if (bracket.kind === 'opened') {
+    session.append('step/end', { turn: bracket.turn, step: bracket.step })
+    session.append('turn/end', { turn: bracket.turn, reason: { kind: 'completed' } })
+  }
 
   return {
     truncated: true,

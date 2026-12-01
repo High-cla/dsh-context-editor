@@ -6,6 +6,8 @@ const scripts = [
   'scripts/cut-writer-test.mts',
   // Safety contract: lineage/size/time limits, atomic idle gate, command refusals.
   'scripts/turn-cut-safety-test.mts',
+  // Persisted format: the written log must reload through the installed validator.
+  'scripts/session-format-legality-test.mts',
   // Real Session surface: replacement semantics against the vendored session code.
   'scripts/session-replace-probe.mts',
   // Real loader: bare-name import from a profile root, activation, late services.
