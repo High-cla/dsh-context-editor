@@ -13,7 +13,7 @@
 | M2 插件 wiring | ✅ 完成（2026-12-01 真实装载） | `src/index.ts`、`cordis.patch.yml`、`scripts/wiring-test.mts` |
 | M3 Guarded toolResultPruner | ✅ 完成（逻辑 + profile 接线实测，2026-12-01） | `src/pruner.ts`、`src/delivery.ts`、`scripts/m3-pruner-test.mts`（14 项断言） |
 | M4 Live Compact | ⬜ 未开始 | 前置裁决见 `docs/adr/0001-compaction-ownership.md`（建议：暂不接管） |
-| M5 Manual Prune Command | ✅ 完成（命令形态，2026-12-01） | `src/planner.ts`、`src/session-view.ts`、`src/prune-command.ts`、`scripts/m5-prune-command-test.mts`（24 项断言）、`docs/adr/0003-m5-command-form.md` |
+| M5 Manual Prune Command / UI | ✅ 命令 + 回合尾部原地截断按钮（2026-12-01） | `src/prune-command.ts`、`src/truncate-session.ts`、`src/client/index.js`、`scripts/manual-truncate-test.mts` |
 | M6 Memory distillation | ⏸ 暂缓（协同审计后改口径） | `src/outline.ts` 已落地（`/context-prune outline`） |
 | M7 Provider context status | ✅ 完成（2026-12-01） | `src/provider-status.ts`、`/context-prune provider`、`scripts/m7-provider-status-test.mts`（21 断言） |
 | M8 多插件协同守卫 | ✅ 完成（2026-12-01） | `src/external.ts`、`mountPruner` 单 owner + opt-in、`scripts/joint-acceptance.mts` |
@@ -248,7 +248,9 @@ WIRING OK
   → `eligible 0`，此时命令只能给出诊断，无法降低会话体积。`--threshold N` 覆盖与整会话压缩属于 M4 范畴。
 - 诊断子命令：`/context-prune admission` 打印 M2 守卫计数（decisions / rewritten / chars removed / 最后一次改写），
   不依赖 pruner 是否可达 —— 因为 harness 可能再次压缩结果，光看转写稿判断不了守卫是否生效。
-- 未做：Web GUI 面板（需 client 插件构建）、undo。见 ADR 0003。
+- Branch 旁新增回合截断动作：`conversation.chat.assistant-actions` slot 提供 Assistant `messageId`；Host 定位所属 `turn/end`，以空 `system/message` surface replacement 截断**当前 Session** 后缀；不 fork、不建 child、不切换对话。日志和 UI transcript 仍保留，被截断尾部不进入后续模型请求。
+- 截断动作是单击即提交边界，不弹 preview；与普通工具结果的 `/context-prune preview/apply` 流程分开。若现有 replacement 跨越边界、目标消息已不在当前 surface 或外部 owner gate 未通过，则零写入拒绝。已交付的后续上下文被移除后可能降低 provider prefix-cache 命中；不会回滚 request/header、inbox、工具副作用或外部插件状态。当前无 undo。
+- 未做：完整 Web GUI 裁剪面板、undo。见 ADR 0003。
 - live 接线：`profiles/web/node_modules/dsh-context-editor` junction + `cordis.patch.yml` 末尾
   `- insert: [{ id: context-editor, name: dsh-context-editor, config: { admission: { enabled: false } } }]`。
   **改模块代码后必须重启 GUI**，patch 热加载不会重载已 import 的模块。
