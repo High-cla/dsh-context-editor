@@ -15,7 +15,7 @@
  */
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import { deliveredBoundary } from './delivery.ts'
-import { planPrune } from './planner.ts'
+import { isSaveTokenOwnedResult, planPrune, toolNameByCall } from './planner.ts'
 import type { PrunePlan } from './planner.ts'
 import { measureContent, truncateContent } from './truncate.ts'
 import type { TruncateConfig } from './truncate.ts'
@@ -156,6 +156,7 @@ export function createPruner(deps: PrunerDeps, config: PruneConfig = {}): Pruner
     if (boundary.unknown && !force) return { status: 'refused', ...nothing, skippedUnknown: 1 }
 
     const allow = options.seqs === undefined ? null : new Set(options.seqs)
+    const toolNames = toolNameByCall(session)
     let charsRemoved = 0
     let skippedDelivered = 0
     for (const seq of [...session.surface.nodes]) {
@@ -171,6 +172,12 @@ export function createPruner(deps: PrunerDeps, config: PruneConfig = {}): Pruner
         continue
       }
       const original = session.deriveEventMessage(event)
+      const callId = typeof original.source?.callId === 'string' ? original.source.callId : ''
+      const toolName = toolNames.get(callId) ?? '?'
+      if (isSaveTokenOwnedResult(toolName, original.content)) {
+        if (allow !== null) skippedSelection.push({ seq, reason: 'owned by save-token; expansion results and spill markers are never pruned' })
+        continue
+      }
       const content = pruneContent(original.content)
       if (content === null) {
         if (allow !== null) skippedSelection.push({ seq, reason: 'within budget, or no removable span' })
