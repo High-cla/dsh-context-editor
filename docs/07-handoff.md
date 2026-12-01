@@ -121,6 +121,10 @@ cd /d/git/dsh-context-editor && node scripts/wiring-test.mts   # 装载证据
 - `sourceEventSeqs` 在 JSONL 里是**区间编码**：`[[start,end], …]` 由 `dsh-session/lib/index.js:1020` 的无损区间编码写入、`:1048-1072` 解码；等价于 5291–5294 + 5297 共 5 个节点。读日志时不要假设扁平数组。
 - 边界核对：`turn/end`(turn 70) = seq 5282；被替换的 5 个节点全部在 5282 之后（5291–5294 为 user/message，5297 为 assistant/message）；append-only 日志保留 5285–5305 全部事件。
 - 没有产生新会话目录（无 fork / 无 child）。
+- 下一次请求（20:49:37）bili 侧实证：`[fold-reconcile] 19 covered id(s) no longer on the wire … host rewind/undo removed the newest turns (incl. a folded span); fold snapshot retained, nothing reaped (#3724)`，随后 `resent history drifted: 34 covered id(s) missing … or client-side deletion/truncation (benign, message no longer on the wire) (#1921)` —— 它把这次截断归入「良性客户端删除」，没有把删掉的内容注入回来。
+- 传输量：`request: 51 msgs, inbound=315.2KiB, outbound=202.7KiB`（outbound 比 inbound 少 112.5 KiB）。
+- 缓存：截断前 20:24 `input=52700 cached=0 (cache hit 0%)`，截断后 20:49 `input=52623 cached=52480 (cache hit 99.8%)` —— 保留前缀仍在缓存里，缓存没有整体塌掉。
+- 截断后新增的 surface 事件只有 5307–5318（新一轮 turn）；被替换的 5291–5294、5297 再未以任何 append 形式回到 surface。
 
 **2026-12-01 真机结果**：按钮与命令在重启后的 GUI 中正常工作；首次点击被 write-guard 拒绝（`BILLION_CONTEXT_NATIVE=dsh`）。据此重做写入门（`src/write-guard.ts` 头部注释 + `docs/05` §3.1）：proxy/attach/rewrite 永远拒绝，native 与 bili 工具证据在 `manual.contextAuthority: dsh-surface` 下放行，写入端新增「截断后不得留下 0 条模型可见消息」的残余守卫（避开 bili `recoverEvictedView` 复活路径）。
 

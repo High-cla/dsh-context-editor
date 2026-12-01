@@ -46,7 +46,7 @@
 - 第 2 项已落地。非 idle、有排队 inbox、宿主没有 `runMaintenance`、或 maintenance signal 已 abort → 拒绝并说明原因，零写入。
 - 第 3 项已落地。`truncateContextAfterMessage(session, messageId, limits?)` 增加 `maxLineageDepth 32` / `maxSurfaceNodes 20000` / `maxElapsedMs 750`（可注入；测试用 3 / 10 / 0 分别证明拒绝且零写入）。
 - 第 4 项已落地。结果携带 `operationId`（sha256 前 16 位，绑定 messageId、`turn/end` seq、assistant seq、节点数、写入前 `surfaceRevision` 与 replacement seq）；重复点击由「后缀全是空 tombstone」判为 `alreadyCut`，不再追加第二个 replacement。
-- 第 5 项未完成。真实 DSH Web profile 端到端（按钮位置、provider 请求不含 suffix、transcript 与 append-only log 仍在）需重启 GUI 后人工验证。
+- 第 5 项已完成（2026-12-01 真机）。`session-69a88110-…`：按钮点击 → `truncated current Session after turn 70 … replacement seq 5306 … operation 04a45907597b22f2`；存储侧 `seq 5306 = system/message`，`surfaceOp {op:'replace', startSeq:5291, endSeq:5297}`，`sourceEventSeqs [[5291,5294],5297]`（区间编码，5 节点）；append-only 日志保留 5285–5305；无 fork/child。下一请求 bili 侧见 `19 covered id(s) no longer on the wire … client-side deletion/truncation (benign)`，`outbound` 从 315.2KiB 降到 202.7KiB，`cache hit 99.8%`（截断前 0%）。
 - 证据：`scripts/turn-cut-safety-test.mts`（6 组场景，含 gate 自身）与 `scripts/cut-writer-test.mts`（原 `manual-truncate-test.mts`）；P1 后 `node scripts/check-all.mts` → 4 套全绿。
 
 ### P1 — 收敛代码职责，清理历史功能
