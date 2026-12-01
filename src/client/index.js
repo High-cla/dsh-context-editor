@@ -8,9 +8,9 @@ window.__ModuleLoader__.load({
     const ACTION_SLOT = 'conversation.chat.assistant-actions';
     const ACTION_ID = 'context-editor-manual-prune';
 
-    function commandText(execute, line) {
+    function commandText(execute, sessionId, line) {
       if (typeof execute !== 'function') return Promise.reject(new Error('手动裁剪命令服务不可用。'));
-      return Promise.resolve(execute(line)).then((execution) => {
+      return Promise.resolve(execute(sessionId, line)).then((execution) => {
         const result = execution && typeof execution === 'object' && 'result' in execution ? execution.result : execution;
         if (result == null) throw new Error('DSH 未返回命令结果；请确认 /context-prune 已注册。');
         if (result.kind === 'error') throw new Error(typeof result.text === 'string' ? result.text : '命令失败。');
@@ -44,19 +44,25 @@ window.__ModuleLoader__.load({
 
     function ManualPruneAction(props) {
       const running = props.useSession((snapshot) => snapshot.running);
+      const sessionId = props.sessionId;
       const titleId = React.useId();
       const [open, setOpen] = React.useState(false);
       const [busy, setBusy] = React.useState(false);
+      const [targetSessionId, setTargetSessionId] = React.useState(null);
       const [preview, setPreview] = React.useState(null);
       const [error, setError] = React.useState('');
       const [outcome, setOutcome] = React.useState('');
 
       const refreshPreview = async (clearOutcome) => {
+        if (typeof targetSessionId !== 'string' || targetSessionId === '') {
+          setError('尚未创建裁剪分支副本。请关闭窗口后重新点击。');
+          return;
+        }
         setBusy(true);
         setError('');
         if (clearOutcome) setOutcome('');
         try {
-          const output = await commandText(props.runPruneCommand, '/context-prune');
+          const output = await commandText(props.runPruneCommand, targetSessionId, '/context-prune');
           setPreview(parsePreview(output));
         } catch (reason) {
           setError(reason instanceof Error ? reason.message : String(reason));
@@ -64,27 +70,53 @@ window.__ModuleLoader__.load({
         } finally { setBusy(false); }
       };
 
-      const openDialog = () => {
+      const openDialog = async () => {
+        if (running || busy || typeof sessionId !== 'string' || sessionId === '') return;
         setOpen(true);
+        setBusy(true);
+        setTargetSessionId(null);
         setPreview(null);
         setError('');
         setOutcome('');
-        void refreshPreview(false);
+        let createdId;
+        try {
+          // This is DSH's native non-navigating branch helper. It creates and
+          // catalogs a child Session, but deliberately does not call openSession.
+          try {
+            createdId = await props.forkWithoutOpening(sessionId, (id) => { createdId = id; });
+          } catch (reason) {
+            // The Host may create the child before a title increment fails.
+            // If onCreated already supplied its identity, keep using that child.
+            if (typeof createdId !== 'string') throw reason;
+            setOutcome('分支副本已创建，但自动标题更新失败；仍会在该副本中继续预览。');
+          }
+          setTargetSessionId(createdId);
+          const output = await commandText(props.runPruneCommand, createdId, '/context-prune');
+          setPreview(parsePreview(output));
+          setOutcome((current) => current || '已创建未打开的分支副本。当前对话保持不变；确认后只裁剪该副本。');
+        } catch (reason) {
+          setError(reason instanceof Error ? reason.message : String(reason));
+          setPreview(null);
+          if (typeof createdId === 'string') setTargetSessionId(createdId);
+        } finally { setBusy(false); }
       };
 
       const applyPreview = async () => {
-        if (busy || preview === null || preview.revision === undefined
-          || preview.eligible <= 0 || preview.writeBlocked || preview.boundaryUnknown) return;
+        if (busy || typeof targetSessionId !== 'string' || preview === null
+          || preview.revision === undefined || preview.eligible <= 0
+          || preview.writeBlocked || preview.boundaryUnknown) return;
         setBusy(true);
         setError('');
         try {
-          // Never attach --force. Host rechecks ownership and revision before writes.
+          // The child Session is the forked copy. The source remains untouched.
+          // Never attach --force; Host rechecks ownership and revision before writes.
           const output = await commandText(
             props.runPruneCommand,
+            targetSessionId,
             '/context-prune apply ' + preview.revision + ' all',
           );
-          setOutcome(output);
-          const latest = await commandText(props.runPruneCommand, '/context-prune');
+          setOutcome('分支副本裁剪完成；当前仍停留在原对话。副本可在会话列表中稍后打开。\\n' + output);
+          const latest = await commandText(props.runPruneCommand, targetSessionId, '/context-prune');
           setPreview(parsePreview(latest));
         } catch (reason) {
           setError(reason instanceof Error ? reason.message : String(reason));
@@ -92,13 +124,13 @@ window.__ModuleLoader__.load({
         } finally { setBusy(false); }
       };
 
-      const canApply = !running && !busy && preview !== null
-        && preview.revision !== undefined && preview.eligible > 0
+      const canApply = !running && !busy && typeof targetSessionId === 'string'
+        && preview !== null && preview.revision !== undefined && preview.eligible > 0
         && !preview.writeBlocked && !preview.boundaryUnknown;
       const button = h('button', {
         type: 'button',
         className: 'ce-manual-prune-button hover:bg-(--dsw-alias-interactive-bg-hover)',
-        title: running ? '会话运行中，暂不可手动裁剪' : '手动裁剪上下文（先预览，再确认）',
+        title: running ? '会话运行中，暂不可手动裁剪' : '在不切换当前对话的分支副本中手动裁剪',
         'aria-label': '手动裁剪上下文',
         'aria-haspopup': 'dialog',
         disabled: running,
@@ -112,10 +144,11 @@ window.__ModuleLoader__.load({
       }, h(ScissorsIcon));
       if (!open) return button;
 
-      const statusText = preview === null ? '正在读取当前上下文并生成预览…'
+      const statusText = preview === null
+        ? (targetSessionId === null ? '正在创建不切换当前对话的分支副本…' : '正在读取分支副本的上下文预览…')
         : preview.writeBlocked ? '写入保护已阻止提交。当前配置或运行时所有权尚未通过安全检查。'
         : preview.boundaryUnknown ? '交付边界未知，无法安全区分已交付内容；本次提交已禁用。'
-        : preview.eligible === 0 ? '当前没有可安全裁剪的候选项。'
+        : preview.eligible === 0 ? '分支副本中没有可安全裁剪的候选项。原对话未被修改。'
         : '预览中有 ' + preview.eligible.toLocaleString('zh-CN') + ' 项符合安全裁剪条件。';
 
       const overlayStyle = {
@@ -155,7 +188,7 @@ window.__ModuleLoader__.load({
           'aria-label': '关闭', style: secondaryButtonStyle,
         }, '关闭')),
       h('p', { style: { margin: 0, fontSize: 13, color: 'var(--dsw-alias-label-secondary)' } },
-        '先读取当前 surface 预览；确认后只提交本次预览中的安全候选。不会使用 --force。'),
+        '先创建当前会话的分支副本，但不会切换或打开它。预览与确认都作用于副本；原对话保持不变。'),
       h('div', { role: 'status', style: { fontSize: 13, lineHeight: 1.5 } }, statusText),
       error ? h('div', {
         role: 'alert', style: { padding: 9, borderRadius: 7, whiteSpace: 'pre-wrap', fontSize: 12, color: 'var(--dsw-alias-danger)' },
@@ -172,33 +205,30 @@ window.__ModuleLoader__.load({
       }, preview.output) : null,
       h('footer', { style: { display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' } },
         h('button', {
-          type: 'button', disabled: busy, onClick: () => { void refreshPreview(true); },
+          type: 'button', disabled: busy || targetSessionId === null,
+          onClick: () => { void refreshPreview(true); },
           style: secondaryButtonStyle,
         }, busy ? '处理中…' : '刷新预览'),
         h('button', {
           type: 'button', disabled: !canApply, onClick: () => { void applyPreview(); },
           style: confirmButtonStyle,
         }, preview && preview.eligible > 0
-          ? '确认裁剪 ' + preview.eligible.toLocaleString('zh-CN') + ' 项'
+          ? '确认裁剪副本 ' + preview.eligible.toLocaleString('zh-CN') + ' 项'
           : '确认裁剪'))));
 
       return h(React.Fragment, null, button, dialog);
     }
 
     const name = 'dsh-context-editor';
-    const inject = ['slots', 'remote', 'remote.commands'];
+    const inject = ['slots', 'remote', 'remote.commands', 'uiWorkspace'];
     function apply(ctx) {
       ctx.slots.inject(ACTION_SLOT, () => ctx.slots.register({
         name: ACTION_SLOT,
         id: ACTION_ID,
         order: Number.MAX_SAFE_INTEGER,
-        inject: (sessionId = '') => ({
-          runPruneCommand: (line) => {
-            if (typeof sessionId !== 'string' || sessionId === '') {
-              return Promise.reject(new Error('无法解析当前会话 ID。'));
-            }
-            return ctx.remote.commands.execute(sessionId, line, []);
-          },
+        inject: () => ({
+          forkWithoutOpening: (sessionId, onCreated) => ctx.uiWorkspace.forkSession(sessionId, onCreated),
+          runPruneCommand: (sessionId, line) => ctx.remote.commands.execute(sessionId, line, []),
         }),
       }, ManualPruneAction));
     }

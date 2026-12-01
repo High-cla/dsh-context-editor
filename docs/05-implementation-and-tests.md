@@ -26,7 +26,7 @@
 - `scripts/m5-prune-command-test.mts`（24 项断言）及 `src/write-guard.ts`（fail-closed ownership gate）
 - `src/client/index.js`（`conversation.chat.assistant-actions` 手动裁剪按钮）
 
-按钮先执行 Host 预览，确认时仅发送 `apply <revision> all`，不带 `--force`。它是在已完成 Assistant 回合尾部与 Branch 并排出现的预览/确认快捷入口，不包含逐条复选框或 undo；写操作仍由 Host M5 实现负责。默认 `manual.contextAuthority: unknown` 时只允许预览；save-token expansion / marker 永不允许手动裁剪。
+按钮先用 `ctx.uiWorkspace.forkSession()` 创建未打开的子 Session，再在 child 上执行 Host 预览；确认时仅发送 `apply <revision> all`，不带 `--force`，原 Session 保持不变。它是在已完成 Assistant 回合尾部与 Branch 并排出现的预览/确认快捷入口，不包含逐条复选框或 undo；写操作仍由 Host M5 实现负责。默认 `manual.contextAuthority: unknown` 时只允许预览；save-token expansion / marker 永不允许手动裁剪。
 
 ### M6 — Memory distillation（暂缓）
 不再默认实现第二套长历史摘要/记忆后端。先复用 Billion Context 的层级 compress/decompress；仅当有明确的结构化项目状态缺口时，再以独立 adapter RFC 评估，不复制其 transcript compression。

@@ -27,14 +27,28 @@ assert.equal(plugin.name, 'dsh-context-editor')
 assert.ok(plugin.inject.includes('slots'))
 assert.ok(plugin.inject.includes('remote'))
 assert.ok(plugin.inject.includes('remote.commands'))
+assert.ok(plugin.inject.includes('uiWorkspace'))
 
+const forks = []
 const calls = []
+let openSessionCalls = 0
 const ctx = {
+  uiWorkspace: {
+    forkSession: async (sessionId, onCreated) => {
+      forks.push(sessionId)
+      onCreated?.('child-session')
+      return 'child-session'
+    },
+    openSession: () => { openSessionCalls++ },
+  },
   remote: {
     commands: {
       execute: async (...args) => {
         calls.push(args)
-        return { commandId: 'command-1', result: { kind: 'success', text: 'preview output' } }
+        return { commandId: 'command-1', result: { kind: 'success', text: [
+          'surface: revision abc123',
+          'candidates: 3 · eligible 2',
+        ].join('\n') } }
       },
     },
   },
@@ -56,22 +70,24 @@ assert.equal(registration?.id, 'context-editor-manual-prune')
 assert.equal(registration?.order, Number.MAX_SAFE_INTEGER)
 assert.equal(typeof component, 'function')
 
-const injected = registration.inject('session-123')
-const response = await injected.runPruneCommand('/context-prune')
-assert.equal(response.result.text, 'preview output')
-assert.equal(JSON.stringify(calls), JSON.stringify([['session-123', '/context-prune', []]]))
-
+const injected = registration.inject()
 const action = component({
+  sessionId: 'source-session',
   useSession: () => false,
+  forkWithoutOpening: injected.forkWithoutOpening,
   runPruneCommand: injected.runPruneCommand,
 })
 assert.equal(action.type, 'button')
 assert.equal(action.props['aria-label'], '手动裁剪上下文')
-const beforeClick = calls.length
-action.props.onClick()
-assert.equal(calls.length, beforeClick + 1, 'clicking the action requests a fresh Host preview')
-assert.equal(calls[calls.length - 1][1], '/context-prune')
-assert.ok(source.includes("'/context-prune apply ' + preview.revision + ' all'"))
-assert.ok(!source.includes("'/context-prune apply ' + preview.revision + ' all --force'"))
 
-console.log('MANUAL PRUNE UI WIRING OK')
+await action.props.onClick()
+assert.deepEqual(forks, ['source-session'], 'click forks the current session through DSH UI Workspace helper')
+assert.deepEqual(calls, [
+  ['child-session', '/context-prune', []],
+], 'preview is executed against the child, not the source session')
+assert.equal(openSessionCalls, 0, 'the action never opens or selects the child conversation')
+assert.ok(source.includes("'/context-prune apply ' + preview.revision + ' all"))
+assert.ok(!source.includes("'/context-prune apply ' + preview.revision + ' all --force"))
+assert.ok(!source.includes('openSession('), 'the client bundle must never navigate to the fork')
+
+console.log('MANUAL PRUNE NON-NAVIGATING FORK WIRING OK')

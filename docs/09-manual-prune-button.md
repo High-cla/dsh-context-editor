@@ -10,16 +10,17 @@ Client half 注册 DSH 的 `conversation.chat.assistant-actions` slot，动作 I
 
 ## 交互流程
 
-1. 点击“手动裁剪”，Client 通过 `ctx.remote.commands.execute(sessionId, '/context-prune', [])` 调用当前会话的 Host 命令。
-2. Host 生成只读预览。弹窗显示 surface revision、候选数量、delivery boundary、写入 gate 和候选摘要。
+1. 点击“手动裁剪”，Client 调用 DSH 原生 `ctx.uiWorkspace.forkSession(sessionId)` 创建当前会话的分支副本。该方法内部复用 `ctx.sessions.fork`、处理继承标题，但**不会调用 `openSession`，也不会改变当前选择**。
+2. Host 返回 child Session ID 后，Client 对这个副本调用 `/context-prune`，生成只读预览。弹窗显示 revision、候选数量、delivery boundary、写入 gate 和候选摘要。
 3. 仅当 revision 有效、存在 eligible 候选、delivery boundary 已知且 ownership gate 未阻止写入时，确认按钮才可用。
-4. 用户确认后，Client 只调用 `/context-prune apply <revision> all`，**不附加 `--force`**。Host 会再次检查当前 revision 和写入权限，再由原有 pruner 执行 surface replacement。
-5. 操作结束后 Client 自动重新读取预览，使显示结果对应更新后的 surface。
+4. 用户确认后，Client 只对 child Session 调用 `/context-prune apply <revision> all`，**不附加 `--force`**。Host 再次检查当前 revision 和写入权限，再由原有 pruner 执行 surface replacement。
+5. 操作结束后 Client 重新读取 child Session 预览；当前对话仍停留在 source Session，裁剪后的副本留在 Session 列表中，用户可稍后主动打开。
 
-这是预览 + 二次确认的快捷入口，不是逐条复选框编辑器；候选选择仍由 M5 planner 决定。当前不提供 undo。
+这是“原生分支副本 + 预览 + 二次确认”的快捷入口，不是逐条复选框编辑器；候选选择仍由 M5 planner 决定。**它会创建一个未打开的子 Session，但不会切换当前对话**；原 Session 不做修改。当前不提供 undo。
 
 ## 安全约束
 
+- **分支副本隔离**：通过 `ctx.uiWorkspace.forkSession()` 创建 child；不调用 `ctx.uiWorkspace.openSession()`。所有裁剪只作用于 child，原 Session 保持不变。
 - **单一写入路径**：Client 不构造 session event、不写日志、不操作 surface；所有改变都经过 Host `/context-prune`。
 - **revision/CAS**：预览后 surface 变化会触发 conflict，必须重新预览和确认。
 - **默认 fail closed**：`manual.contextAuthority: unknown` 或外部 provider 所有权 gate 阻止时，按钮仍可打开查看，但提交按钮禁用。
@@ -30,7 +31,7 @@ Client half 注册 DSH 的 `conversation.chat.assistant-actions` slot，动作 I
 
 ## 构建与兼容性
 
-包 manifest 声明 `dsh.client.platform: web`，并导出 `./client`。Client 文件按 DSH Client Module Loader 要求注册为 lazy-CJS factory；运行时只请求 DSH 提供的 React module，并通过 Remote Commands 调用 Host 插件。
+包 manifest 声明 `dsh.client.platform: web`，并导出 `./client`。Client 文件按 DSH Client Module Loader 要求注册为 lazy-CJS factory；运行时只请求 DSH 提供的 React module，通过 `ctx.uiWorkspace.forkSession` 建立不导航的分支副本，再通过 Remote Commands 调用 Host 插件。
 
 Slot 与 Branch 相邻关系已在上游 `dsh-v0.2.2-rc.5` 源码核对：
 - `packages/client/ui-chat/src/client/chat/TurnTailNodeView.tsx`

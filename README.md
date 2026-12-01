@@ -30,7 +30,7 @@
 
 ## 手动裁剪入口
 
-在已完成的 Assistant 回合尾部，Context Editor 会在 DSH 原生 Branch 图标旁注册一个小型“手动裁剪”按钮。点击后通过 Host /context-prune 命令读取预览；用户再次确认后，才提交当前 revision 的 eligible 候选。按钮不直接修改浏览器中的消息，也不复制一套裁剪算法。
+在已完成的 Assistant 回合尾部，Context Editor 会在 DSH 原生 Branch 图标旁注册一个小型“手动裁剪”按钮。点击后先调用 DSH `ctx.uiWorkspace.forkSession()` 创建一个分支副本，但不打开或切换到它；预览与确认裁剪都在副本中执行，原对话不变。按钮不直接修改浏览器中的消息，也不复制一套裁剪算法。
 
 按钮依赖 DSH Client slot 与 Remote Commands 接口；具体位置、确认流程、失败关闭条件和兼容范围见手动裁剪按钮文档。
 
