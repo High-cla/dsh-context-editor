@@ -69,7 +69,7 @@ export function toolNameByCall(session: PrunableSession): Map<string, string> {
 /** save-token expansion outputs and spill markers are externally owned and must not be truncated. */
 export function isSaveTokenOwnedResult(toolName: string, blocks: readonly { readonly type: string; readonly text?: string }[]): boolean {
   if (toolName.trim().toLowerCase() === 'save_token_expand') return true
-  return blocks.some((block) => block.type === 'text' && typeof block.text === 'string' && /\\[save-token #[^\\]\\r\\n]+\\]/.test(block.text))
+  return blocks.some((block) => block.type === 'text' && typeof block.text === 'string' && block.text.includes('[save-token #'))
 }
 
 export function planPrune(session: PrunableSession, deps: PlannerDeps, config: TruncateConfig): PrunePlan {
