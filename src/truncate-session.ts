@@ -267,6 +267,24 @@ export function truncateContextAfterMessage(
     if (Array.isArray(message.content)) removedChars += measureContent(message.content)
   }
 
+  // A provider-side history owner (Billion Context native mode) restores an
+  // emptied view from its own store (recoverEvictedView in dist/agent/dsh-native.js).
+  // Keeping at least one model-visible message keeps the cut inside the accepted
+  // "client-side history rewrite" path instead.
+  let keptVisible = 0
+  for (const seq of nodes.slice(0, suffixStart)) {
+    checkDeadline(deadline, limits.maxElapsedMs)
+    const event = session.eventAt(seq)
+    if (event === undefined) continue
+    const message = session.deriveEventMessage(event)
+    if (message !== null && message !== undefined) keptVisible += 1
+  }
+  if (keptVisible === 0) {
+    throw new Error(
+      'truncating would leave no model-visible message in this Session; refusing so a provider-side history owner cannot restore the removed suffix.',
+    )
+  }
+
   if (removedMessages === 0) {
     return {
       truncated: false, turn, boundarySeq: turnEnd.seq,

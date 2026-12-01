@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { truncateContextAfterMessage } from '../src/truncate-session.ts'
 import { createCutCommand } from '../src/turn-cut-command.ts'
 import { pendingInboxCount, runIdleWriteGate } from '../src/turn-cut-gate.ts'
+import { manualWriteBlockReason } from '../src/write-guard.ts'
 
 function makeSession() {
   const events = new Map<number, any>()
@@ -31,7 +32,8 @@ function makeSession() {
     deriveEventMessage: (event: any) => {
       const message = event?.type === 'user/message' ? event.data : event?.data?.message
       if (message === undefined) return null
-      if (message.content.length === 0 && (event.type === 'system/message' || event.type === 'developer/message')) return null
+      if (message.content.length === 0
+        && (event.type === 'system/message' || event.type === 'developer/message' || event.type === 'assistant/message')) return null
       return message
     },
     append: (type: string, data: unknown, options?: unknown) => ({ seq: push(type, data, options ?? {}) }),
@@ -178,6 +180,46 @@ const invocation = { agent: { session: gateSession.session }, rawInput: 'truncat
   }, task)
   assert.equal(value, 'done')
   assert.equal(ran, 1, 'the write runs exactly once inside the claimed phase')
+}
+
+// --- 7. write gate: external rewriting refuses; native evidence needs attestation --
+{
+  const nativeEnv = { BILLION_CONTEXT_NATIVE: 'dsh' }
+  const quiet = { log: [] as any[] }
+  const biliHistory = { log: [{ seq: 1, type: 'tool/call', data: { toolName: 'acp_status' } }] }
+  assert.match(manualWriteBlockReason('unknown', quiet, nativeEnv) ?? '', /native DSH mode/,
+    'native mode without attestation is refused')
+  assert.equal(manualWriteBlockReason('dsh-surface', quiet, nativeEnv), undefined,
+    'an explicit dsh-surface attestation allows the reconcilable native mode')
+  assert.match(manualWriteBlockReason('dsh-surface', quiet, { BILLION_CONTEXT_PROXY: 'http://127.0.0.1:8787' }) ?? '', /launcher proxy/,
+    'external proxy rewriting outranks every attestation')
+  assert.match(manualWriteBlockReason('dsh-surface', quiet, { BILLION_CONTEXT_ATTACH: '127.0.0.1:8788' }) ?? '', /proxy attach/,
+    'proxy attach is refused even when attested')
+  assert.match(manualWriteBlockReason('dsh-surface', quiet, { BILI_PROVIDER_REWRITES: '1' }) ?? '', /provider URL rewriting/,
+    'provider URL rewriting is refused even when attested')
+  assert.match(manualWriteBlockReason('unknown', biliHistory, {}) ?? '', /has appeared in this session/,
+    'bili tools in history block an unattested write')
+  assert.equal(manualWriteBlockReason('dsh-surface', biliHistory, {}), undefined,
+    'bili tools in history are reconcilable once attested')
+  assert.match(manualWriteBlockReason('billion-context', quiet, {}) ?? '', /configured as the context owner/,
+    'declaring bili as the owner keeps writes disabled')
+}
+
+// --- 8. a cut that would empty the model-visible context is refused --------
+{
+  const s = makeSession()
+  // Both prefix nodes project to no provider message (empty content), so cutting
+  // the suffix would leave the model with nothing — bili restores such a view.
+  s.push('system/message', { turn: 0, step: 0, message: { id: 'sys-empty', role: 'system', content: [], source: { kind: 'system-prompt' } } }, { surfaceOp: 'append' })
+  s.push('assistant/message', { turn: 0, step: 0, message: { id: 'a6', role: 'assistant', content: [], source: { kind: 'model', provider: 'test', model: 'test' } }, stream: [] }, { surfaceOp: 'append' })
+  s.push('turn/end', { turn: 0, reason: { kind: 'stop' } })
+  s.push('user/message', user('later6', 'later'), { surfaceOp: 'append' })
+  const before = s.session.log.length
+  assert.throws(
+    () => truncateContextAfterMessage(s.session as never, 'a6'),
+    /leave no model-visible message/, 'an emptying cut is refused',
+  )
+  assert.equal(s.session.log.length, before, 'the emptying refusal writes nothing')
 }
 
 console.log('MANUAL TURN TRUNCATION SAFETY OK')

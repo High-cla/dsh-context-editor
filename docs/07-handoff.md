@@ -114,6 +114,8 @@ cd /d/git/dsh-context-editor && node scripts/wiring-test.mts   # 装载证据
 
 验证：`yq -e '.' cordis.patch.yml` → `YAML_OK`；`dsh --profile web --dump-config` 第 2014-2018 行显示 `- id: context-editor / name: dsh-context-editor / config.manual.contextAuthority: dsh-surface`。
 
+**2026-12-01 真机结果**：按钮与命令在重启后的 GUI 中正常工作；首次点击被 write-guard 拒绝（`BILLION_CONTEXT_NATIVE=dsh`）。据此重做写入门（`src/write-guard.ts` 头部注释 + `docs/05` §3.1）：proxy/attach/rewrite 永远拒绝，native 与 bili 工具证据在 `manual.contextAuthority: dsh-surface` 下放行，写入端新增「截断后不得留下 0 条模型可见消息」的残余守卫（避开 bili `recoverEvictedView` 复活路径）。
+
 P0 第 5 项端到端仍需：重启 GUI（当前进程加载的是 P1 之前的宿主代码）→ 在一个已完成 Assistant 回合尾部点剪刀 → 确认不 fork/不导航、回执含 `operation <16位>`、下一轮请求不含 suffix、transcript 与 append-only log 仍在。
 
 ### 5.2 历史：M2 联合配置（已废弃）

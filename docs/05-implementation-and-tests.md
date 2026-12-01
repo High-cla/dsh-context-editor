@@ -38,6 +38,19 @@ P1 删除的历史模块：`admission.ts`、`condense.ts`、`external.ts`、`adm
 
 按钮路径与直接输入 slash command 共用同一 gate（`CommandInvocation.agent` 就是该 Agent）。
 
+## 3.1 写入门的两类证据（`src/write-guard.ts`）
+
+证据按能否与 DSH surface 对齐分成两类，顺序固定：
+
+1. **外部改写（永远拒绝）**：`BILLION_CONTEXT_PROXY`、`BILLION_CONTEXT_ATTACH`、`BILI_PROVIDER_REWRITES`。这三种模式下 provider 请求不是从本 Session 推导出来的，surface 截断无法与它对齐，任何 `manual.contextAuthority` 都不能放行。
+2. **可对齐证据（需要显式声明）**：`BILLION_CONTEXT_NATIVE=dsh`（bili 在 DSH 进程内拦 wire）以及历史里出现 `compress` / `decompress` / `search_context` / `acp_status`。仅在 `manual.contextAuthority: dsh-surface` 时放行；未声明时逐条给出拒绝原因。
+
+放行依据是 bili 自己有一条正式的「客户端改写历史」接受路径（`dist/agent/dsh-native.js`：`detectUnannouncedHistoryRewrite` → `markCompactionBoundary` → `reconcileNativeCompactionBoundary` → `resetSessionCompression` / `reserveRefsThrough` / `pruneRefsToLiveIds`，并把 `client-side deletion/truncation` 标为 benign；pf 尾部 id 失配走 `400 pf_delta_reanchor` 全量重发自愈）。
+
+写入端另有一道残余守卫：若截断后 prefix 里没有任何模型可见消息，则拒绝（`would leave no model-visible message`），避免命中 bili 的 `recoverEvictedView` 从 unified store 取回尾部的那条复活路径。
+
+残余代价（不报错，但会降级）：被截断区间若仍在 active block 内，bili 侧 block coverage 出现 gap，旧 `mNNNNN` 引用解析失败会表现为 compress refused/superseded；下一次请求可能多一次全量重发。
+
 ## 4. 测试（`node scripts/check-all.mts`）
 
 | 脚本 | 覆盖 |

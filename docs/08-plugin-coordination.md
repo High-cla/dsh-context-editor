@@ -1,5 +1,7 @@
 # 08. 外部插件协同与能力归属
 
+> **2026-12-01 追记（bili native 取证）**：`billion-context 0.1.218` 的 native 模式不止写 session 事件——它用 `installNativeFetchIntercept` 拦 provider wire，`rebuildMessages` 剔除 covered 区间、注入 summary 锚、剥掉自家载体，因此 **provider 历史 = bili 投影 ≠ DSH surface**；外部状态按 `x-bili-plugin-conversation`（= session id）索引，落 `~/.local/state/billion-context/` 与 `~/.local/share/billion-context/sessions/index.db`。但它对「客户端改写历史」有正式接受路径（`detectUnannouncedHistoryRewrite` → `markCompactionBoundary` → `resetSessionCompression` / `reserveRefsThrough` / `pruneRefsToLiveIds`，`client-side deletion/truncation` 标 benign，pf 失配用 `400 pf_delta_reanchor` 自愈）；唯一复活口子是 surface 变 0 条时的 `recoverEvictedView`。本插件写入门据此分两类：proxy/attach/rewrite 永远拒绝，native 与 bili 工具证据在 `manual.contextAuthority: dsh-surface` 下放行，写入端保证截断后 ≥1 条模型可见消息。
+
 > 状态：2026-12-01 代码/文档审查结论。DSH 运行时事实以 `docs/06-runtime-recon.md` 的 0.2.2-rc.5 本机证据为准；第三方插件行为以各自仓库当前 README / CHANGELOG 为准。安装了包不等于它正在接管当前会话。
 
 ## 1. 产品定位：协调层，不是第二套压缩引擎

@@ -102,6 +102,7 @@ export function createCutCommand(deps: CutCommandDeps): {
               `removed ${result.removedMessages} model-visible message(s) across ${result.removedNodes} surface node(s) · approximately ${num(result.removedChars)} characters`,
               `surface replacement seq ${result.replacementSeq}; the append-only transcript remains stored, but the removed suffix is omitted from subsequent model requests`,
               `operation ${result.operationId}; repeated clicks on this boundary reuse it instead of appending another replacement`,
+              'a provider-side history owner (Billion Context native mode) reconciles this as a client-side history rewrite and re-anchors on its next request; expect one extra full resent request and a coverage gap for the removed range.',
               'the next request may have a lower provider prefix-cache hit beyond the truncation point.',
             ].join('\n'),
           }
