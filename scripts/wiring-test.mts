@@ -1,7 +1,7 @@
 // Wiring: prove the real DSH loader imports this package by bare name from a
 // profile root, activates it with the composed config, and installs the single
 // `/context-prune` command. The pruner/service scenarios of the retired M3 entry
-// are gone (docs/10-follow-up-roadmap.md P1).
+// are gone (docs/05-implementation-and-tests.md).
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
