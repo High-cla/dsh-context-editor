@@ -34,7 +34,7 @@
 - DSH 本地 transcript 可能仍保留未折叠历史；本地 `session.surface` 的 token 估算不能冒充下一次 provider request 的真实输入量。
 - 开启 Billion Context 时，Context Inspector 必须分开显示 `DSH surface estimate` 与 `provider effective context`。后者优先读取 Billion Context 的 `/acp` 或 `GET /__bili/plugin/status`（并标注 `contextTokensSource`）；无法读取时显示 unknown，不用本地值填补。
 - Billion Context 管理的 folded range、compress/decompress 工具及其 marker 对本项目是只读边界。本项目的 surface replacement 不能假定会同步修改 Billion 的 provider-side session。
-- **Billion Context active 时，当前 M5 `--force` 不可作为绕过保护的通用开关。** 未具备 provider range ↔ DSH surface 的可验证映射前，手动写入应禁用或仅允许已证明不在 Billion 管理范围内的节点。
+- **Billion Context active 时，当前 M5 `--force` 不可作为绕过保护的通用开关。** 未具备 provider range ↔ DSH surface 的可验证映射前，手动写入必须拒绝。该规则现在在 `src/write-guard.ts` / `src/prune-command.ts` 中以 fail-closed guard 实施。
 
 本项目不实现 M4 自己的层级摘要、解压工具、代理或模型决策提示。
 
@@ -63,7 +63,8 @@
 - profile 已启用 save-token：设置 `context-editor.admission.enabled: false`；
 - 只有 save-token 缺席/停用且用户显式选择 Context Editor owner 时，才设为 `true`；
 - 不按 marker 文本猜测插件是否活跃，不自动与另一个 waterfall listener 争夺写入顺序；
-- 本项目手动裁剪遇到 `[save-token #…]`、`save_token_expand` 返回或 spill locator 时必须跳过，除非通过 save-token 正式 API 验证了可恢复性；
+- 本项目手动裁剪遇到 `[save-token #…]` marker、`save_token_expand` 返回或 spill locator 时必须跳过，除非通过 save-token 正式 API 验证了可恢复性；
+- planner 与 pruner 双层排除 `save_token_expand` 和 spill marker，即使用户输入具体 seq 或使用 `--force` 也不改写；
 - 不实现第二套 spill store、expand 工具、TOON 编码、结构压缩和 dedupe。
 
 ### 3.4 IoT Items of Thoughts：thinking block 的唯一改写者
@@ -127,3 +128,15 @@
 - [dsh-live-compact](https://github.com/Tranquillitatis-Lab/dsh-live-compact) — [README](https://github.com/Tranquillitatis-Lab/dsh-live-compact/blob/main/README.md) / [CHANGELOG](https://github.com/Tranquillitatis-Lab/dsh-live-compact/blob/main/CHANGELOG.md)
 - [dsh-plugin-save-token](https://github.com/vibe-any/dsh-plugin-save-token) — [README](https://github.com/vibe-any/dsh-plugin-save-token/blob/main/README.md)
 - [IoT-items-of-thoughts](https://github.com/Roninton/IoT-items-of-thoughts) — [DSH plugin README](https://github.com/Roninton/IoT-items-of-thoughts/blob/main/dsh-plugin-iot-thinking/README.md)
+
+
+## 8. M5 写权限闸门（已实现）
+
+`manual.contextAuthority` 的值为 `unknown`（默认）、`billion-context` 或 `dsh-surface`：
+- `unknown`：拒绝所有 M5 写入；预览仍可用。
+- `billion-context`：拒绝所有 M5 写入，直到未来实现并验证 provider range ↔ DSH surface 双向映射。
+- `dsh-surface`：运维人员确认当前请求上下文由 DSH surface 直接代表后，才开放 M5；这是一项显式配置声明，不是插件自动证明。
+
+即使配置声明 `dsh-surface`，运行时发现以下任一正证据仍会拒绝：`BILLION_CONTEXT_PROXY`、`BILLION_CONTEXT_ATTACH`、`BILI_PROVIDER_REWRITES`、`BILLION_CONTEXT_NATIVE=dsh`，或本 session 已出现 Billion 工具 `compress` / `decompress` / `search_context` / `acp_status` 调用。未出现这些信号不等于自动证明无 Billion Context；因此默认仍为 unknown。拒绝信息明确说明 `--force` 不能绕过。
+
+该闸门只保护命令路径的手动写操作，不替代 provider 端的完整兼容性集成测试。
