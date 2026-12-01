@@ -2,7 +2,7 @@
 
 面向 DeepSeek Harness（DSH）的缓存前缀感知上下文裁剪插件设计与开发文档。
 
-本仓库当前交付设计规格，不代表已经实现或验证运行时行为。文档以 DSH 上游公开 API 为依据，实施前必须针对实际安装的 DSH 版本重新核对 API、profile composition 与 provider 请求行为。
+本仓库包含实验性 DSH 插件源码、运行时勘察报告和设计/协同文档。M0/M1/M2/M3/M5 有对应实现或本机测试证据；尚不是公开发布的稳定插件（package 当前为 private / 0.0.0-m0），也不代表已完成全 provider、全 profile 的联合验收。所有 API 与组合行为必须按目标 DSH 版本重新验证。
 
 ## 文档导航
 
