@@ -5,7 +5,11 @@
   "type": "module",
   "description": "Cache-prefix-aware context pruning for DeepSeek Harness (M0/M1 skeleton)",
   "main": "src/index.ts",
-  "exports": { ".": "./src/index.ts", "./pruner": "./src/pruner.ts", "./client": "./src/client/index.js" },
+  "exports": {
+    ".": "./src/index.ts",
+    "./pruner": "./src/pruner.ts",
+    "./client": "./src/client/index.js"
+  },
   "scripts": {
     "smoke:m1": "node scripts/m1-smoke.mts",
     "probe:replace": "node scripts/m3-replace-probe.mts",
@@ -14,7 +18,9 @@
     "test": "node scripts/check-all.mts"
   },
   "dsh": {
-    "bundle": { "patch": "./cordis.patch.yml" },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
     "client": {
       "platform": "web",
       "inject": [
@@ -25,7 +31,9 @@
       ]
     }
   },
-  "engines": { "node": ">=22.18.0" },
+  "engines": {
+    "node": ">=22.18.0"
+  },
   "peerDependencies": {
     "@deepseek-ai/cordis": "~4.1.0",
     "@deepseek-ai/dsh-compaction": "0.2.2-rc.5",
@@ -35,5 +43,9 @@
     "@deepseek-ai/dsh-tools": "0.2.2-rc.5",
     "react": "^18.3.1 || ^19.3.1"
   },
-  "peerDependenciesMeta": { "react": { "optional": true } }
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  }
 }
