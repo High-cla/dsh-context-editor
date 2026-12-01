@@ -124,9 +124,9 @@ M2 仅在 save-token 缺席且用户显式选择 Context Editor 为唯一 admiss
 
 ## UI 与命令
 
-初期优先使用 DSH 已公开的工具、slash command 或插件 UI 扩展点，不假设 Web UI 有与 OpenCode 相同的可注入面板。UI 扩展能力需从目标版本 host plugin metadata 和官方示例确认。
+M5 的命令入口是 `/context-prune`。Web Client half 在 `conversation.chat.assistant-actions` slot 注册“手动裁剪”动作；在 DSH 0.2.2-rc.5 的已完成回合尾部，该 slot 位于原生 Branch 操作前，与 Branch 按钮同组。点击时通过 Remote Commands 执行 Host 预览命令，确认后只提交 `/context-prune apply <revision> all`，不携带 `--force`。具体交互和验证边界见 [09-manual-prune-button.md](09-manual-prune-button.md)。
 
-建议先交付 /context（只读统计与候选预览）、/context prune（预览并提交用户选择）、/context compact（安全旧区间 live compact）、/context audit（最近操作与 token 变化）。若目标 DSH 没有稳定 UI API，返回结构化 Markdown，不注入私有前端框架。
+Client 使用 DSH 的 Client Module Loader 与公开 Slot/Remote API；不进行 DOM 注入，不直接写 Session event，也不复制 planner/pruner。若目标运行时没有该 slot 或 Remote Commands capability，Client action 无法正常工作，应在对应 DSH 版本重新验证，而不能退回私有 DOM hack。
 
 ## 配置生效和回滚
 

@@ -17,15 +17,17 @@
 ### M4 — Live Compact（不自研，改为集成验收）
 不实现第二套 CompactionEngine。由 Billion Context 或 dsh-live-compact 单一负责自动历史压缩；本项目实现 owner/status diagnostics、provider-vs-surface 计量区分及冲突 fail-closed。
 
-### M5 — Manual Prune UI/Command ✅ 命令形态 + 外部所有权闸门（见 ADR 0003 / 0004）
+### M5 — Manual Prune UI/Command ✅ 命令 + Branch 旁快捷入口 + 外部所有权闸门
 实现逐条/多选/完整组/整会话候选预览、确认、revision CAS、native surface replacement、Force 风险提示和 post-commit reload。退出条件：stale preview 返回 conflict；UI 不乐观删除；模型可见 projection 与原生读取一致。
 
-已落地：`/context-prune`（预览 + `apply <revision> <ids|all> [--force]`）、`src/planner.ts`（纯规划）、
-`src/session-view.ts`（surface revision，折入交付边界）、`scripts/m5-prune-command-test.mts`（24 项断言）。
-未做：Web GUI 面板与点选交互（需要 client 插件构建），命令的 undo。写操作默认 `manual.contextAuthority: unknown` 并 fail closed；save-token expansion / marker 永不允许手动裁剪。
+已落地：
+- `/context-prune`（预览 + `apply <revision> <ids|all> [--force]`）
+- `src/planner.ts`（纯规划）、`src/session-view.ts`（surface revision，折入交付边界）
+- `src/write-guard.ts`（fail-closed ownership gate）
+- `src/client/index.js`（`conversation.chat.assistant-actions` 手动裁剪按钮）
+- 按钮先执行 Host 预览，确认时仅发送 `apply <revision> all`，不带 `--force`
 
-### M6 — Memory distillation（暂缓）
-不再默认实现第二套长历史摘要/记忆后端。先复用 Billion Context 的层级 compress/decompress；仅当有明确的结构化项目状态缺口时，再以独立 adapter RFC 评估，不复制其 transcript compression。
+按钮在 DSH 已完成 Assistant 回合尾部与 Branch 操作并排出现。它是安全预览/确认快捷入口，不包含逐条复选框或 undo；写入仍由 Host M5 实现负责。
 
 ## 单元测试
 
@@ -36,6 +38,8 @@ Delivery classifier：assistant/message 和 assistant/attempt → delivered；�
 Planner：活动回合/pending tool call reject；tool group 不平衡 reject；cache spine 前方 reject；checkpoint floor stop；stale revision conflict；新 user message 插入后旧 plan 失效。
 
 Replacement：surfaceOp 精确三键；start/end 必须在 surface；按 surface order 处理非单调 seq；sourceEventSeqs 覆盖所有被替换节点；不生成不合法 assistant/message replacement；重复 operationId 不产生二次裁剪。M5 还必须验证 Billion Context owner gate，且排除 save_token_expand 与 spill marker。
+
+Client action wiring：验证 lazy-CJS bundle 注册 ID、slot 名称、排序、session-scoped Remote Command 参数及 no-`--force` apply path。此脚本只测 wiring contract，不声称真实浏览器布局或完整 React 点击流程已通过。
 
 ## 集成测试
 
@@ -49,7 +53,8 @@ Replacement：surfaceOp 精确三键；start/end 必须在 surface；按 surface
 7. Agent idle 时预览并提交一次 manual prune。
 8. 重新打开 session，确认 surface projection 一致。
 9. 运行 fork/resume/retry/cancel 并发场景。
-10. 禁用插件，确认原生 DSH 正常运行。
+10. 在 Web UI 中检查手动裁剪按钮与 Branch 同行、预览/确认、写入 gate 关闭和 stale revision 冲突。
+11. 禁用插件，确认原生 DSH 正常运行。
 
 ## Cache regression tests
 
@@ -89,7 +94,5 @@ Fixture 只保留 seq、event type、tool name、字符/token 数、hash、surfa
 - [ ] unknown 状态 fail closed。
 - [ ] 无敏感原文审计日志。
 - [ ] 插件禁用后原生 compaction 正常。
-- [ ] 测试报告区分结构级缓存保证与 provider 实测。
-- [ ] 兼容矩阵记录真实测试过的 DSH 版本。
 
 多插件联合验收与默认 owner 见 [08-plugin-coordination.md](08-plugin-coordination.md)。

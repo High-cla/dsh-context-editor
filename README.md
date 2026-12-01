@@ -15,6 +15,7 @@
 - [M0 运行时勘察报告](docs/06-runtime-recon.md)（实测证据，DSH 0.2.2-rc.5）
 - [交接说明](docs/07-handoff.md)（换会话起点）
 - [外部插件协同与能力归属](docs/08-plugin-coordination.md)
+- [手动裁剪按钮](docs/09-manual-prune-button.md)
 - [ADR 0004：多插件单写入者](docs/adr/0004-plugin-coordination.md)
 - [ADR 0001：Live Compact 归属](docs/adr/0001-compaction-ownership.md)
 
@@ -25,6 +26,12 @@
 3. **协同优先**：长历史压缩交给 Billion Context 或 Live Compact；thinking 改写交给 IoT；本项目不重复实现这些引擎。
 4. **尊重 append-only**：通过 DSH 支持的 surface replacement 操作形成模型可见投影，不直接编辑底层日志。
 5. **诚实报告缓存代价**：N→1 replacement 会从首个变化 token 起影响后续 prefix cache；不能承诺任意裁剪后仍完全命中缓存。
-6. **Preview before commit**：展示目标、风险、预计 token 节省和缓存影响，再由用户确认。
+6. **Preview before commit**：命令和 Branch 旁的手动裁剪按钮都先展示 revision 绑定的预览；按钮只提交安全候选，不自动使用 --force。
+
+## 手动裁剪入口
+
+在已完成的 Assistant 回合尾部，Context Editor 会在 DSH 原生 Branch 图标旁注册一个小型“手动裁剪”按钮。点击后通过 Host /context-prune 命令读取预览；用户再次确认后，才提交当前 revision 的 eligible 候选。按钮不直接修改浏览器中的消息，也不复制一套裁剪算法。
+
+按钮依赖 DSH Client slot 与 Remote Commands 接口；具体位置、确认流程、失败关闭条件和兼容范围见手动裁剪按钮文档。
 
 目标是在减少长会话上下文成本的同时，最大限度保留稳定的系统提示、工具定义、历史前缀和已完成任务的关键状态；任何不确定状态都优先保留原文。
