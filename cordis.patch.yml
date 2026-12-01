@@ -10,7 +10,7 @@
       config:
         # M2 — bound tool results before they enter the surface.
         admission:
-          enabled: true
+          enabled: false # save-token owns admission in the audited co-install profile; enable only as a standalone fallback
           thresholdChars: 8192
           headChars: 4096
           tailChars: 1024
