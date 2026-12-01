@@ -98,9 +98,17 @@ cd /d/git/dsh-context-editor && node scripts/link-shim.mts && node scripts/verif
 8. **没有 delivered 标记**：交付边界只能由 log-only 的 `request/header` 快照推导，
    状态必须是 delivered / undelivered / **unknown** 三值，unknown 一律 fail closed。
 
-## 5. 未完成 / 未闭合
+## 5. 多插件协同审查补充（2026-12-01）
 
-### 5.1 插件 wiring 真实装载 ✅ 已闭合（2026-12-01）
+读取 [docs/08-plugin-coordination.md](08-plugin-coordination.md) 与 [ADR 0004](adr/0004-plugin-coordination.md)。当前 M0 profile 已安装 save-token、Billion Context、Live Compact；不要让 Context Editor M2 与 save-token 同时改写工具结果，也不要启用 Context Editor pruner shim 与 Live Compact 争用 `toolResultPruner`。M4/M6 改为 adapter-only / 暂缓自研。Billion Context active 时，provider-side context 与 DSH surface 不等价，M5 写操作须先有可验证的 range mapping。
+
+### 5.1 M2 联合配置
+
+当前 profile 应把 `cordis.patch.yml` 的 `admission.enabled` 设为 `false`（save-token owns admission）。仅在 save-token 缺席且显式选择 Context Editor 作为唯一 admission writer 时开启。
+
+## 6. 未完成 / 未闭合
+
+### 6.1 插件 wiring 真实装载 ✅ 已闭合（2026-12-01）
 
 `node scripts/wiring-test.mts` 用真实 `@deepseek-ai/dsh-app-boot` 的 `boot()` 挂载临时
 profile 根（`node_modules/dsh-context-editor` → 本仓库 junction）：
@@ -133,19 +141,16 @@ WIRING OK
   `cannot get property "commands" without inject`（`cordis/lib/index.js:1257`）。
   M3 的 per-agent 注册同样受此约束。
 
-### 5.2 M2 现状（2026-12-01 起 admission 在 live profile 开启）
+### 6.2 M2 状态与配置口径（历史快照 vs 当前 PR）
 
-- `profiles/web/cordis.patch.yml` 的 `context-editor` 条目已改为 `admission.enabled: true`，
-  阈值取默认 8192 / head 4096 / tail 1024（`src/truncate.ts` `DEFAULT_CONFIG`）。
-- 生效验证：`/context-prune admission` 的 `decisions` / `rewritten` 计数即可；只看转写稿不行 ——
-  harness 的 save-token 会再压一次，两份截断在文本上分不出来。
-- 剩余
-
-- 集成验证：用真实 `/context-inspect` 与一次大输出工具调用，确认 session log 里
-  `tool/result` 事件内容已是限幅版（05 文档集成测试第 4 条）。
+- M0 运行时勘察记录的是当时本机 live profile 曾将 `admission.enabled: true`；这是历史实测快照，不代表当前推荐配置。
+- 本 PR 将仓库 bundle 默认值改为 `admission.enabled: false`，因为已安装的 `dsh-plugin-save-token` 是准入阶段的主责；GitHub 文档 PR 不会自动修改用户机器上的 live profile。
+- 联合运行时规则：save-token active 时必须关闭 Context Editor M2；只有 save-token 不存在/停用且明确选择本插件为唯一准入写入者时才启用。
+- `/context-prune admission` 只统计 Context Editor 自己观察到的 waterfall 决策，不能用它替代 save-token 自身 dashboard，也不能通过转写文本推断哪一个压缩器先执行。
+- 单独的 admission 集成测试仍需在隔离 profile 中执行；不得为通过测试而在已有 save-token 的 live profile 中重新启用 M2。
 - `agent.session` 属性名未在真实 Agent 上验证（`renderInspection` 有运行时兜底报错）。
 
-### 5.3 M3 的两件事 ✅ 已定案（2026-12-01，选「替换」）
+### 6.3 M3 的两件事 ✅ 已定案（2026-12-01，选「替换」）
 
 - **注册层级**：pruner 是 per-agent-preset 组内的服务实例。本实现是独立子路径插件
   `dsh-context-editor/pruner`，在被挂载的作用域里 `ctx.provide('toolResultPruner', ...)`，

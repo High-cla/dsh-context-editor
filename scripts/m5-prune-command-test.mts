@@ -5,6 +5,7 @@ import { planPrune, resolveSelection } from '../src/planner.ts'
 import { formatAdmissionStats, recordAdmission } from '../src/admission-stats.ts'
 import { resolvePrunerFor } from '../src/index.ts'
 import { firstPruner, registeredPrunerCount, registerPruner } from '../src/registry.ts'
+import { manualWriteBlockReason } from '../src/write-guard.ts'
 
 let failed = 0
 const check = (ok, label) => {
@@ -48,8 +49,8 @@ function makeSession() {
       log.push({ seq, type: 'tool/result' })
       if (seq >= next) next = seq + 1
     },
-    logEvent(seq, type) {
-      log.push({ seq, type })
+    logEvent(seq, type, data) {
+      log.push({ seq, type, data })
       if (seq >= next) next = seq + 1
     },
   }
@@ -124,6 +125,19 @@ check(guarded.status === 'empty' && guarded.skippedSelection.length === 1, 'deli
 const forced = pruner.pruneSession(e.session, { revision: planE.revision, seqs: [2], force: true })
 check(forced.status === 'applied' && forced.pruned.length === 1, '--force rewrites the delivered node')
 
+// --- scenario E2: save-token expansion is externally owned ----------------------------
+const expand = makeSession()
+expand.logEvent(1, 'tool/call', { callId: 'expand-1', toolName: 'save_token_expand' })
+expand.toolResult(2, 20000, 'expand-1')
+const expandPlan = planPrune(expand.session, deps, config)
+check(expandPlan.candidates[0].state === 'protected-external' && expandPlan.eligibleCount === 0,
+  'save_token_expand result is excluded from the manual prune preview')
+const expandBefore = expand.session.log.length
+const expandForced = pruner.pruneSession(expand.session, { revision: expandPlan.revision, seqs: [2], force: true })
+check(expandForced.pruned.length === 0 && expandForced.skippedSelection[0]?.reason.includes('save-token'),
+  'even direct pruner calls and --force preserve save-token expansion results')
+check(expand.session.log.length === expandBefore, 'protected save-token result causes no append-only events')
+
 // --- scenario F: unknown boundary fails closed ---------------------------------------
 const f = makeSession()
 f.logEvent(1, 'assistant/message')
@@ -164,6 +178,35 @@ check(resolvePrunerFor({ get: () => undefined }, {}) === mounted, 'resolvePruner
 check(resolvePrunerFor({ get: (name) => (name === 'toolResultPruner' ? { guarded: true, scoped: true } : undefined) }, {}) !== mounted, 'a scoped lookup still wins over the registry')
 dispose()
 check(firstPruner() === undefined && resolvePrunerFor({ get: () => undefined }, {}) === undefined, 'dispose clears the registry fallback')
+
+// --- scenario J: external Billion Context ownership blocks M5 writes ----------------
+const owned = makeSession()
+owned.logEvent(1, 'assistant/message')
+owned.toolResult(2, 20000, 'owned-call')
+const ownedPlan = pruner.plan(owned.session)
+const blockedCommand = createPruneCommand({
+  resolvePruner: () => pruner,
+  writeBlockReason: () => 'Billion Context owns provider-side history.',
+})
+const blockedPreview = blockedCommand.handler({ agent: { session: owned.session }, rawInput: '' })
+check(blockedPreview.text.includes('write gate: blocked'), 'preview explains the external-owner write gate')
+const ownedBefore = owned.session.log.length
+const blockedApply = blockedCommand.handler({ agent: { session: owned.session }, rawInput: 'apply ' + ownedPlan.revision + ' all --force' })
+check(blockedApply.kind === 'error' && blockedApply.text.includes('--force cannot override'),
+  'Billion Context ownership blocks apply even with --force')
+check(owned.session.log.length === ownedBefore, 'blocked external-owner apply writes no events')
+
+const unknownAuthority = manualWriteBlockReason('unknown', owned.session, {})
+check(unknownAuthority !== undefined && unknownAuthority.includes('context authority is unknown'),
+  'unknown authority fails closed')
+check(manualWriteBlockReason('dsh-surface', owned.session, {}) === undefined,
+  'explicit DSH-surface attestation allows writes when no positive Billion signal exists')
+check(manualWriteBlockReason('dsh-surface', owned.session, { BILLION_CONTEXT_PROXY: 'http://127.0.0.1:9999' }) !== undefined,
+  'Billion launcher marker overrides DSH-surface attestation')
+const billionTools = makeSession()
+billionTools.logEvent(1, 'tool/call', { callId: 'bili-call', toolName: 'compress' })
+check(manualWriteBlockReason('dsh-surface', billionTools.session, {}) !== undefined,
+  'observed Billion Context compress tool overrides DSH-surface attestation')
 
 // --- scenario I: admission counters (the M2 guard's only observable surface) --------
 check(formatAdmissionStats().includes('loaded, no tool result yet in this process'), 'admission report starts empty')

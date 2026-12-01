@@ -79,11 +79,11 @@ dsh-compaction-basic 从 toolResultPruner 读取服务。官方 cache-safe-tool-
 
 不要假设 isolate scope 能访问父级 service；不要通过改写 node_modules 替换官方实现。
 
-### Compaction coordinator
+### Compaction coordinator（仅观测/委托，不自研引擎）
 
-优先调用 DSH 提供的 compactRegion/compaction service，而非复制内部 checkpoint 写入流程。官方文档要求 compact region：start/end 为 surface seq 边界；范围两端 tool pairing balanced；assistant tool call/result 组完整；session 非活动；传递 AbortSignal；replacement user message 使用事务提供的官方 compactCheckpointSource 与 CompactionId。
+本项目不注册第二个 `CompactionEngine`，不复制 Live Compact 的轮后切片器，也不复制 Billion Context 的层级摘要/decompress 管线。一个 profile 只能有一个自动历史压缩 owner：Billion Context active 时由它负责 provider-side 长历史折叠；否则可由 dsh-live-compact 负责回合结束的本地 compact。
 
-纯 deterministic prune 不需要模型摘要，不应为了调用 compactRegion 而生成无意义 summary。
+若本项目未来需要发起 DSH 原生 `compactRegion`，必须先验证 session inactive、工具组平衡、checkpoint source/id、AbortSignal 和事务契约，并确认没有外部 owner 管理同一范围。纯 deterministic manual prune 不应为了复用 compactRegion 而生成无意义模型摘要。联合规则见 [08-plugin-coordination.md](08-plugin-coordination.md)。
 
 ### Manual surface editor
 
@@ -102,36 +102,25 @@ Bundle 基础形态：package.json 声明 dsh.bundle.patch；cordis.patch.yml �
 
 ## 配置建议
 
-概念配置（实际字段必须同步实现 Config schema）：
+以下是当前 `src/index.ts` 入口实际接受的配置字段，不包含尚未实现的规划项：
 
-    mode: balanced
-    admission:
-      enabled: true
-      defaultThresholdChars: 8192
-      headChars: 4096
-      tailChars: 1024
-      preserveErrors: true
-      preserveStructuredBlocks: true
-    delivery:
-      unknownMeansDelivered: true
-    liveCompact:
-      enabled: true
-      minSavingsTokens: 1200
-      keepRecentTurns: 3
-      neverCrossCheckpoint: true
-    manual:
-      enabled: true
-      requirePreview: true
-      allowHistoricalRewrite: false
-    tokenMeter:
-      providerUsageFirst: true
-      estimator: model-tokenizer
-    audit:
-      enabled: true
-      storeContent: false
-      retentionDays: 90
+```yaml
+admission:
+  enabled: false # save-token owns this seam in the audited co-install profile
+  thresholdChars: 8192
+  headChars: 4096
+  tailChars: 1024
+  toolBudgets:
+    grep: { thresholdChars: 4096, headChars: 2048, tailChars: 512 }
+    read: { thresholdChars: 24576, headChars: 16384, tailChars: 2048 }
 
-Cache-safe mode 下 allowHistoricalRewrite 必须强制 false。
+manual:
+  contextAuthority: unknown
+```
+
+`manual.contextAuthority` 只接受 `unknown`、`billion-context`、`dsh-surface`。默认 `unknown` 时只允许预览，不允许提交；只有运维人员确认 Billion Context 对当前 profile/session 未接管 provider context 后，才可显式设置 `dsh-surface`。运行时正证据仍优先于该声明，且 `--force` 不能绕过保护。
+
+M2 仅在 save-token 缺席且用户显式选择 Context Editor 为唯一 admission writer 时设为 true。Live compact owner、token meter provenance、audit retention 等其余选项属于后续配置设计，不应写入当前 patch，直到对应 Config schema 和代码实现落地。
 
 ## UI 与命令
 
@@ -142,3 +131,11 @@ Cache-safe mode 下 allowHistoricalRewrite 必须强制 false。
 ## 配置生效和回滚
 
 普通 Config 通过 profile patch；volatile Config 使用 DSH Settings API；bundle 列表使用 dsh plugin --profile <name> add/remove。安装/更新前备份 profile package.json、cordis.patch.yml。回滚恢复内置 pruner row 和原 bundle 列表，不只是删除 package。
+
+## 与外部插件共装（必读）
+
+- 安装 `dsh-plugin-save-token` 时将 `admission.enabled: false`；本插件 M2 只作为缺少专用准入压缩器时的 opt-in fallback。
+- `dsh-live-compact` 已提供 compaction/pruner 能力时，不安装本项目 `dsh-context-editor/pruner` shim，不与其争用 `toolResultPruner`。
+- Billion Context active 时，禁止用本地 surface token 估算冒充 provider 输入量；provider 指标从其 ACP/status 读取。缺少 provider↔surface 映射时禁用 M5 写操作及 `--force`。
+- IoT owns thinking rewrite；本项目不重新处理 reasoning block。
+- 不以 package 安装、bundle row 或 marker 字符串作为运行中 owner 的充分证据。

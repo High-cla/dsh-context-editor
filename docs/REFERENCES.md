@@ -56,15 +56,25 @@
 
 特别说明：该项目最后一次推送为 2026-10-31；截至 2026-12-01 约两个月未更新。其 surfaceOp 兼容性说明针对 DSH 0.2.1-rc.2，不是当前版本保证。仅作为交互与历史 API 参考。
 
+## 协同优先级（2026-12-01 审查补充）
+
+这些项目不是同一个压缩器的不同实现：
+- Billion Context 管 provider-side 长历史分层压缩与恢复；启用后不要再由本项目或 Live Compact 提交第二套历史折叠。
+- Live Compact 管本地回合结束的增量切片/备份；Billion Context active 时按其版本支持路径 stand down，1.1.15 可选择只读恢复旧卡。
+- save-token 管准入阶段结构化/可逆 tool-output 压缩与去重；Context Editor M2 必须关闭，除非 save-token 未启用。
+- IoT 管 thinking block-end rewrite；它不是普通 transcript compaction，本项目不重复改写 reasoning。
+
+组合细节、保护 marker 及验收门禁见 [08-plugin-coordination.md](08-plugin-coordination.md)。
+
 ## 综合取舍
 
 | 能力 | 主要参考 | 本项目决策 |
 |---|---|---|
 | 安全/预览/revision | CodeNomad | 借鉴原则，改用 DSH event/surface |
 | cache prefix 保护 | DSH 官方 + cache-safe-tool-result + live-compact | admission-first，已交付节点不可自动改写 |
-| 长会话压缩 | billion-context + live-compact | 分层 checkpoint + 近期原文 |
-| 无损结构化压缩 | save-token | 只处理可逆、可验证结构 |
-| 思考压缩 | IoT Items of Thoughts | 按 event 类型分级，不默认删除 |
+| 长会话压缩 | billion-context 或 live-compact | 只选择一个 active owner；本项目只做状态适配 |
+| 工具结果准入压缩 | save-token | 本项目 M2 仅作为 opt-in fallback，不做二次改写 |
+| thinking block 改写 | IoT Items of Thoughts | 由 IoT 独占，本项目只读观察 |
 | 逐条 UI | context-razor + CodeNomad UI | 只读先行，preview/confirm/reload |
 
 **最高优先级：宁可少省 token，也不能错误改写已交付的历史前缀。**
