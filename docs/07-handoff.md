@@ -235,7 +235,7 @@ WIRING OK
   `- insert: [{ id: context-editor, name: dsh-context-editor, config: { admission: { enabled: false } } }]`。
   **改模块代码后必须重启 GUI**，patch 热加载不会重载已 import 的模块。
 
-## 6. 环境陷阱（本机实测，踩过）
+## 7. 环境陷阱（本机实测，踩过）
 
 - 直连 GitHub 被重置：`git -c http.proxy=http://127.0.0.1:7890 clone ...`
 - `rg`/`sg`/`fd` 不接受 `/c/...`，传 `C:/...`；`/tmp/...` 也不认。
@@ -254,10 +254,10 @@ WIRING OK
   跨组共享只能走进程级登记表（`src/registry.ts`）。别指望 `ctx.get` 能穿过去。
 - 改了 `src/*.ts` 后必须重启 GUI 才生效（patch reload 只重读 YAML）。
 
-## 7. Git 状态
+## 8. Git 状态
 
-- 首次提交：`0ddda2f feat: guarded context editor plugin (inspect, admission, prune, outline)`（36 files, +3567/−4），工作树干净。
-- 已推送远端：`origin` = `https://github.com/High-cla/dsh-context-editor.git`，`main` 与 `origin/main` 同指 `0ddda2f`。
+- 第二个提交 `0ddda2f`（36 files, +3567/−4）之后，上游由 PR #2 合入 32 个提交（多插件协同审计 + M5 写入门禁），`origin/main` = `2caeb67`。
+- 本地把文档提交 rebase 到 `origin/main` 之上，无冲突；当前 `main` 领先 `origin/main` 一个文档提交，工作树干净。
 - 本机**没有全局 git identity**：直接 `git commit` 报 `Author identity unknown`（exit 128）。沿仓库历史身份单次注入，不改任何 config：
 
 ```bash
@@ -265,9 +265,14 @@ cd /d/git/dsh-context-editor && git -c user.name='High-cla' \
   -c user.email='114676697+High-cla@users.noreply.github.com' commit -q -m "..."
 ```
 
-- 推送凭据来自本仓库 `credential.helper=manager`；非交互推送用 `GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never git push origin main`。
+- 推送凭据来自本仓库 `credential.helper=manager`。直连 `github.com:443` 会间歇 `curl 28` 超时，`git fetch` 挂死；改成 HTTP/1.1 + 后台任务即可：
 
-## 8. M2 修订（2026-12-01）：去重复优先于截断
+```bash
+GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never git -c http.version=HTTP/1.1 \
+  -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 fetch --verbose origin main
+```
+
+## 9. M2 修订（2026-12-01）：去重复优先于截断
 
 - 新增 `src/condense.ts`：连续同形行折叠（签名掩码数字与长 hex），`minRun 5` / `minRunChars 400`，保留首行 + 标记 + 末行；非文本块原样透传。
 - `src/admission.ts` 改为三级判定：`block` 不碰 / `{value}` 不碰 / `content` 或**裸 accept 回退 `result.content`**。裸 accept 才是本 harness 的常态（`dsh-tools/lib/index.js:668`）。
@@ -282,7 +287,7 @@ cd /d/git/dsh-context-editor && git -c user.name='High-cla' \
 10. `outline` 只在命令层起子进程；`tools/post-execute` 钩子必须保持纯函数、无 IO、毫秒级返回。
 11. 相对路径按 **session cwd**（`session.header.cwd` → `sessionCwd`，`src/session-view.ts`）解析，不用 `process.cwd()`（实测是 `C:\Users\11`）；`runOutline({ baseDir })` 缺省才退回 `process.cwd()`。
 
-## 9. 协作约定与开发规范（2026-12-01 起）
+## 10. 协作约定与开发规范（2026-12-01 起）
 
 **写入分工**
 
