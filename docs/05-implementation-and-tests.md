@@ -1,0 +1,89 @@
+# 05. 实施计划、测试与验收
+
+## 里程碑
+
+### M0 — Runtime reconnaissance
+交付目标 DSH/Node 版本、profile dump、session event/surface API、compaction service、toolResultPruner row/scope、tools/post-execute 类型与真实调用顺序、UI 扩展点和 provider telemetry 字段。退出条件：所有实现点都有当前安装版本的源码/文档/集成测试证据。
+
+### M1 — Read-only Context Inspector
+实现 surface 列表、role/tool/time/seq/preview、token estimate + provenance、delivery classifier、候选原因、preview revision。退出条件：只读模式不写 session；展示顺序与 DSH 原生 deriveMessages 一致。
+
+### M2 — Admission Guard
+实现 tools/post-execute listener、tool-specific truncation、code-point safe slicing、rich block preservation、error handling 和统计。退出条件：大工具结果首次进入 surface 时已限幅；无后续 replacement；前序 waterfall 决策不被破坏。
+
+### M3 — Guarded toolResultPruner
+实现兼容 service、delivery guard、profile wiring 文档和 scope integration tests。退出条件：已交付节点 hash 不变；未交付节点可裁剪；unknown 状态 skip；内置 row 不再危险改写。
+
+### M4 — Live Compact
+实现完成回合触发、cache spine/checkpoint floor、收益阈值/recent-turn keep window、balanced range planner、官方 compact/checkpoint API 和新活动时 abort/replan。退出条件：不越过旧 checkpoint；不重压旧卡；不处理活动回合；token 节省和范围可审计。
+
+### M5 — Manual Prune UI/Command
+实现逐条/多选/完整组/整会话候选预览、确认、revision CAS、native surface replacement、Force 风险提示和 post-commit reload。退出条件：stale preview 返回 conflict；UI 不乐观删除；模型可见 projection 与原生读取一致。
+
+### M6 — Memory distillation
+实现项目事实/约束/决策/待办结构化记忆、source refs、版本化、去重和冲突处理。退出条件：压缩 transcript 不等于丢失项目状态；记忆来源可追溯；新事实可 supersede 旧事实。
+
+## 单元测试
+
+Truncator：UTF-16 surrogate pair 不拆分；CJK、emoji、组合字符、CRLF；marker 恰好一次；head+marker+tail 不超阈值；rich blocks 顺序不变；empty/error/unknown 安全处理。
+
+Delivery classifier：assistant/message 和 assistant/attempt → delivered；无 settlement → undelivered（仅 API 完整时）；snapshotEvents 缺失/throw → unknown；覆盖 fork/base seq 与 replacement 后 surface 顺序；重复调用状态单调不回退。
+
+Planner：活动回合/pending tool call reject；tool group 不平衡 reject；cache spine 前方 reject；checkpoint floor stop；stale revision conflict；新 user message 插入后旧 plan 失效。
+
+Replacement：surfaceOp 精确三键；start/end 必须在 surface；按 surface order 处理非单调 seq；sourceEventSeqs 覆盖所有被替换节点；不生成不合法 assistant/message replacement；重复 operationId 不产生二次裁剪。
+
+## 集成测试
+
+使用真实 DSH 依赖版本和隔离 DSH_HOME/profile：
+1. 通过 bundle 安装插件。
+2. dump-config 确认组合、scope 和 service provider。
+3. 运行一个返回大文本的工具。
+4. 读取 session log，确认入场内容已限幅。
+5. 确认没有对已交付节点追加 tool/result replacement。
+6. 运行 compaction-basic，确认其消费 guarded pruner。
+7. Agent idle 时预览并提交一次 manual prune。
+8. 重新打开 session，确认 surface projection 一致。
+9. 运行 fork/resume/retry/cancel 并发场景。
+10. 禁用插件，确认原生 DSH 正常运行。
+
+## Cache regression tests
+
+结构级（无 provider）：记录每轮序列化请求稳定前缀 hash；Admission-time truncation 不应造成旧 surface replacement；已交付节点重复 compact pass 后内容 hash 恒定；只改变 tail 时稳定前缀 hash 保持一致；system/toolset/route 变化时标记 fingerprint change。
+
+真实 Provider：固定模型、路由、system prompt、toolset 和任务集；基线与插件版本多轮运行；采集 cached input、uncached input、input/output tokens、墙钟时间和答案质量；同时报告缓存命中率与绝对 uncached token 数；对照 cache TTL、模型窗口和计费口径。无 provider 测试不得声称验证真实 cache hit。
+
+## 基准数据集
+
+准备脱敏 fixtures：代码仓库扫描、多次 read、长 bash/build/test 输出、重复 grep/search、失败工具/错误栈、多轮工具配对、CJK 与代码混合、大文件/附件、fork/resume、已有 checkpoint、system/toolset 中途变化。
+
+Fixture 只保留 seq、event type、tool name、字符/token 数、hash、surfaceOp 和 usage，不保留真实用户代码或敏感消息。
+
+## 验收指标
+
+| 指标 | 初始验收目标 |
+|---|---|
+| admission guard 引起的旧前缀 replacement | 0 |
+| delivered 节点自动改写 | 0 |
+| unknown delivery 自动改写 | 0 |
+| tool pairing 破坏 | 0 |
+| stale preview 提交成功 | 0 |
+| 普通短输出误裁剪 | <1%（固定 fixture） |
+| 错误根因保留 | 100%（验收 fixture） |
+| 只读 inspector 写入事件 | 0 |
+| 重复 operationId 二次删除 | 0 |
+| token savings | 按任务集报告 |
+| provider cache hit | 报告实测分布，不做无证据承诺 |
+
+## 发布清单
+
+- [ ] engines.dsh 与 peer dependencies 已验证。
+- [ ] 安装、profile wiring、卸载和回滚步骤齐全。
+- [ ] cordis.patch.yml 经目标版本 loader 验证。
+- [ ] 未修改 node_modules 中 DSH 文件。
+- [ ] destructive action 有 preview + confirm。
+- [ ] unknown 状态 fail closed。
+- [ ] 无敏感原文审计日志。
+- [ ] 插件禁用后原生 compaction 正常。
+- [ ] 测试报告区分结构级缓存保证与 provider 实测。
+- [ ] 兼容矩阵记录真实测试过的 DSH 版本。
