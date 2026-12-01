@@ -5,7 +5,7 @@
  * ledger (~/.local/state/billion-context). It exposes no public API that maps a
  * DSH turn or seq onto its folded ranges, so this adapter never claims a mapping:
  * it reports what it could read, names the files, and lets the write gate decide.
- * Nothing here writes to, rebuilds or repairs bili state (docs/10, P2). Since the
+ * Nothing here writes to, rebuilds or repairs bili state (docs/11-release-acceptance.md). Since the
  * cut became request-side only (docs/09), the probe is informational: it never
  * blocks a click, it only tells the receipt who else sees this Session's history.
  */
@@ -109,23 +109,4 @@ export function probeBillionContext(input: ProbeInput = {}): BillionProbe {
         ? { reason: 'Billion Context recorded this Session but no native marker is set; provider ownership is unverified.' }
         : {}),
   }
-}
-
-/**
- * Fail-closed verdict for one cut.
- * @returns a refusal reason, or undefined when bili does not block the write.
- */
-export function assessBillionCut(
-  probe: BillionProbe,
-  options: { readonly attestation?: ManualContextAuthority } = {},
-): string | undefined {
-  if (probe.mode === 'absent') return undefined
-  if (probe.mode === 'proxy') return probe.reason ?? 'Billion Context owns the provider request.'
-  if (probe.mode === 'unknown') {
-    return (probe.reason ?? 'Billion Context ownership could not be verified.')
-      + ' Refusing to cut a surface whose provider history is unverified.'
-  }
-  if (options.attestation === 'dsh-surface') return undefined
-  const generation = probe.generation === undefined ? 'no generation recorded' : 'generation ' + probe.generation
-  return 'Billion Context owns this Session in native mode (' + generation + ', mapping unavailable): bili projects provider history itself and no public API maps a DSH turn onto its folded ranges. Set manual.contextAuthority: dsh-surface only after accepting that bili reconciles the cut as a client-side history rewrite.'
 }

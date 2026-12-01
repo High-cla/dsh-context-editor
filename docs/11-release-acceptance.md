@@ -1,8 +1,8 @@
 # 11. 发布与运行验收（P4）
 
-> 状态：2026-12-01。本文是 `docs/10-follow-up-roadmap.md` P4 的落地说明：版本矩阵、canary 清单、审计字段与「不宣称什么」。机器可跑的检查在 `scripts/release-acceptance.mts`，它是只读的，且把无法证明的行标成 `MANUAL` 而不是 `PASS`。
+> 状态：2026-12-02。本文是当前发布验收基线：版本矩阵、canary 清单、审计字段与「不宣称什么」。机器可跑的检查在 `scripts/release-acceptance.mts`，它是只读的，且把无法证明的行标成 `MANUAL` 而不是 `PASS`。
 >
-> **2026-12-01 机制改道后**：裁剪不再写会话日志（改为请求侧过滤，见 `docs/10` §7）。因此下文中依赖"写入"的条目已按现状改写；历史写入版证据保留在 `docs/07` §6.7 / §6.8。
+> 当前机制为请求侧过滤：cut point 写入插件自己的状态文件，Session 事件日志不变。旧版日志写入方案及两类损坏日志的修复脚本不属于当前运行路径。
 
 ## 1. 支持的版本矩阵
 
@@ -23,7 +23,7 @@ rc 版本与正式版分别记录：rc 环境上的通过结果不能外推到�
 
 ```bash
 cd /d/git/dsh-context-editor && node scripts/release-acceptance.mts   # 只读，PASS/FAIL/MANUAL/INFO
-cd /d/git/dsh-context-editor && node scripts/check-all.mts            # 9 套测试
+cd /d/git/dsh-context-editor && node scripts/check-all.mts            # 8 套测试
 ```
 
 `release-acceptance.mts` 检查：Node 版本、DSH 版本与 peer 一致性、profile entry、同 profile 的第三方 owner 版本、入口是否仍注册 admission、源码里是否出现 `sessions.fork` / `forkSession` / `openSession`、**源码里是否出现 `session.append(` / `surfaceOp`（日志必须保持关闭）**、必需文档、注册脚本是否存在。

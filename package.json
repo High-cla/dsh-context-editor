@@ -10,7 +10,6 @@
     "./client": "./src/client/index.js"
   },
   "scripts": {
-    "probe:replace": "node scripts/session-replace-probe.mts",
     "test": "node scripts/check-all.mts"
   },
   "dsh": {
