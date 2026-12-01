@@ -134,9 +134,11 @@ export function truncateContextAfterMessage(
   const memo = new Map<number, readonly number[]>()
   let suffixStart = -1
   let suffixStarted = false
+  let selectedMessageIsRepresented = false
 
   for (let index = 0; index < nodes.length; index++) {
     const roots = sourceRoots(session, nodes[index], memo, new Set())
+    if (roots.includes(assistant.seq)) selectedMessageIsRepresented = true
     const hasPrefixSource = roots.some((source) => source <= turnEnd.seq)
     const hasSuffixSource = roots.some((source) => source > turnEnd.seq)
     if (hasPrefixSource && hasSuffixSource) {
@@ -155,6 +157,10 @@ export function truncateContextAfterMessage(
         'the current surface is not a contiguous prefix followed by a suffix at this turn boundary; nothing was changed.',
       )
     }
+  }
+
+  if (!selectedMessageIsRepresented) {
+    throw new Error('the selected Assistant message is no longer represented on the current model-visible surface; refusing to truncate a context that cannot preserve it.')
   }
 
   if (suffixStart < 0) {
