@@ -98,7 +98,7 @@ else row('FAIL', 'no fork / no navigation', forbidden.join(', '))
 if (writes.length === 0) row('PASS', 'log stays closed', 'no session.append or surfaceOp in the ' + sources.length + ' plugin source(s)')
 else row('FAIL', 'log stays closed', 'the cut must not write the log: ' + writes.join(', '))
 
-// 6. Documentation required by the release: button semantics, roadmap, acceptance.
+// 6. Documentation required by the release: implementation, behavior, acceptance.
 for (const doc of ['docs/05-implementation-and-tests.md', 'docs/09-manual-prune-button.md', 'docs/11-release-acceptance.md']) {
   row(existsSync(join(repo, doc)) ? 'PASS' : 'FAIL', 'documentation', doc)
 }
