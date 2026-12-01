@@ -48,12 +48,14 @@ window.__ModuleLoader__.load({
       const running = props.useSession((snapshot) => snapshot.running);
       const [busy, setBusy] = React.useState(false);
       const [status, setStatus] = React.useState(null);
+      const requestLock = React.useRef(false);
       const sessionId = props.sessionId;
       const messageId = props.messageId;
 
       const onClick = async () => {
-        if (running || busy || typeof sessionId !== 'string' || sessionId === ''
+        if (running || busy || requestLock.current || typeof sessionId !== 'string' || sessionId === ''
           || typeof messageId !== 'string' || messageId === '') return;
+        requestLock.current = true;
         setBusy(true);
         setStatus(null);
         try {
@@ -69,6 +71,7 @@ window.__ModuleLoader__.load({
             text: reason instanceof Error ? reason.message : String(reason),
           });
         } finally {
+          requestLock.current = false;
           setBusy(false);
         }
       };
