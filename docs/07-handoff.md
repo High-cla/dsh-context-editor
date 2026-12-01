@@ -98,7 +98,15 @@ cd /d/git/dsh-context-editor && node scripts/link-shim.mts && node scripts/verif
 8. **没有 delivered 标记**：交付边界只能由 log-only 的 `request/header` 快照推导，
    状态必须是 delivered / undelivered / **unknown** 三值，unknown 一律 fail closed。
 
-## 5. 未完成 / 未闭合
+## 5. 多插件协同审查补充（2026-12-01）
+
+读取 [docs/08-plugin-coordination.md](08-plugin-coordination.md) 与 [ADR 0004](adr/0004-plugin-coordination.md)。当前 M0 profile 已安装 save-token、Billion Context、Live Compact；不要让 Context Editor M2 与 save-token 同时改写工具结果，也不要启用 Context Editor pruner shim 与 Live Compact 争用 `toolResultPruner`。M4/M6 改为 adapter-only / 暂缓自研。Billion Context active 时，provider-side context 与 DSH surface 不等价，M5 写操作须先有可验证的 range mapping。
+
+### 5.1 M2 联合配置
+
+当前 profile 应把 `cordis.patch.yml` 的 `admission.enabled` 设为 `false`（save-token owns admission）。仅在 save-token 缺席且显式选择 Context Editor 作为唯一 admission writer 时开启。
+
+## 6. 未完成 / 未闭合
 
 ### 5.1 插件 wiring 真实装载 ✅ 已闭合（2026-12-01）
 
