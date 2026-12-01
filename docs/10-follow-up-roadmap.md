@@ -65,6 +65,7 @@
 - 已拆除普通 tool-result 的 preview/apply、pruner shim、outline、inspector、provider 读数：按引用图删除 `src/{planner,pruner,prune-command,registry,delivery,session-view,truncate,inspector,outline,provider-status}.ts`、`packages/pruner-shim/`，并移除 `package.json` 的 `./pruner` 导出与 `@deepseek-ai/dsh-compaction`、`@deepseek-ai/dsh-token-meter` 两个 peer 依赖。
 - 主入口只注册一个命令 `/context-prune truncate-message`；分层为 `turn-cut-command`（命令面）→ `turn-cut-gate`（安全门）→ `truncate-session`（边界/lineage/写入/回执）→ `surface`（最小视图）、`write-guard`（外部 owner）。
 - 脚本收敛为 4 套：`cut-writer-test`、`turn-cut-safety-test`、`session-replace-probe`、`wiring-test`；`docs/03`、`docs/05`、`docs/07`、`README.md` 已区分「当前能力」与「历史方案」，ADR 0002/0003 标记为已废弃。
+- live profile 同步（2026-12-01）：`profiles/web/cordis.patch.yml` 删除 `admission` 死配置，`manual.contextAuthority` 置为 `dsh-surface`（用户授权，备份 `C:/Users/11/.dsh/backup-2026-12-01-p1/`）；`dsh --profile web --dump-config` 已确认条目。
 - 待办：P0 第 5 项（真实 Web profile 端到端）仍未执行，需重启 GUI 人工点击验证。
 
 **P1 验收：** 插件不再监听工具结果入口、不再自动改写任何消息；不存在第二套 compaction/摘要器；主入口依赖图只覆盖按钮、Host 截断、安全与 cache accounting。

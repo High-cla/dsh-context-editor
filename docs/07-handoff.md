@@ -108,7 +108,15 @@ cd /d/git/dsh-context-editor && node scripts/wiring-test.mts   # 装载证据
 当前 profile 里 `node_modules/@deepseek-ai/dsh-compaction-tool-result-pruner` 是指向 `packages/pruner-shim` 的 junction，
 但 patch 未写 `enabled: true`，所以它解析得到却保持 inert —— `node scripts/joint-acceptance.mts` 判定 `PASS toolResultPruner ownership`。M4/M6 改为 adapter-only / 暂缓自研。Billion Context active 时，provider-side context 与 DSH surface 不等价，M5 写操作须先有可验证的 range mapping。
 
-### 5.1 M2 联合配置
+### 5.1 live profile 现状（2026-12-01，P1 后）
+
+`C:/Users/11/.dsh/profiles/web/cordis.patch.yml` 的 context-editor 行已清理：删除 `admission` 块（P1 已无该配置组），`manual.contextAuthority` 由 `unknown` 改为 `dsh-surface`（用户授权）。备份：`C:/Users/11/.dsh/backup-2026-12-01-p1/cordis.patch.yml.before-p1`（已 `cmp` 验证与原文件一致）。
+
+验证：`yq -e '.' cordis.patch.yml` → `YAML_OK`；`dsh --profile web --dump-config` 第 2014-2018 行显示 `- id: context-editor / name: dsh-context-editor / config.manual.contextAuthority: dsh-surface`。
+
+P0 第 5 项端到端仍需：重启 GUI（当前进程加载的是 P1 之前的宿主代码）→ 在一个已完成 Assistant 回合尾部点剪刀 → 确认不 fork/不导航、回执含 `operation <16位>`、下一轮请求不含 suffix、transcript 与 append-only log 仍在。
+
+### 5.2 历史：M2 联合配置（已废弃）
 
 当前 profile 应把 `cordis.patch.yml` 的 `admission.enabled` 设为 `false`（save-token owns admission）。仅在 save-token 缺席且显式选择 Context Editor 作为唯一 admission writer 时开启。
 
