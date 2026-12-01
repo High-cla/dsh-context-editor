@@ -37,16 +37,20 @@ export function manualWriteBlockReason(
   }
 
   if (session !== undefined) {
-    if (!Array.isArray(session.log)) {
-      return 'session tool-call history is unavailable; external context ownership cannot be ruled out.'
-    }
-    for (const event of session.log) {
-      if (event.type !== 'tool/call') continue
-      const data = event.data as { toolName?: unknown; name?: unknown } | undefined
-      const name = typeof data?.toolName === 'string' ? data.toolName : data?.name
-      if (typeof name === 'string' && BILLION_TOOLS.has(name.trim().toLowerCase())) {
-        return `Billion Context tool "${name}" has appeared in this session; manual DSH surface writes are disabled.`
+    try {
+      if (!Array.isArray(session.log)) {
+        return 'session tool-call history is unavailable; external context ownership cannot be ruled out.'
       }
+      for (const event of session.log) {
+        if (event.type !== 'tool/call') continue
+        const data = event.data as { toolName?: unknown; name?: unknown } | undefined
+        const name = typeof data?.toolName === 'string' ? data.toolName : data?.name
+        if (typeof name === 'string' && BILLION_TOOLS.has(name.trim().toLowerCase())) {
+          return `Billion Context tool "${name}" has appeared in this session; manual DSH surface writes are disabled.`
+        }
+      }
+    } catch {
+      return 'session tool-call history could not be inspected; external context ownership cannot be ruled out.'
     }
   }
 
