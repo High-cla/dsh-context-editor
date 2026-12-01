@@ -46,3 +46,11 @@
 - M2/M3 作为独占 profile 的 fallback 保留，但常见共装 profile 按外部 owner 关闭/不安装。
 - M4/M6 从自研实现转为 adapter-only，避免第二套压缩引擎。
 - 联合测试成为发布门禁：一个 seam 只能有一个自动写入者；无法确认 owner 时禁止自动写入。
+
+
+## 5. 已落地的 M5 防护补充
+
+- `manual.contextAuthority` 默认 `unknown`，preview 只读可用，apply 拒绝；只有显式声明 `dsh-surface` 且运行时无 Billion Context 正信号时才允许写。
+- `BILLION_CONTEXT_PROXY`、`BILLION_CONTEXT_ATTACH`、`BILI_PROVIDER_REWRITES`、`BILLION_CONTEXT_NATIVE=dsh` 与 session 内 compress/decompress/search_context/acp_status 工具调用均为阻断证据；`--force` 不可覆盖。
+- `save_token_expand` 工具结果与 `[save-token #…]` spill marker 在 planner 和 pruner 两层保护，避免用户刚展开的完整原文再次被截短。
+- 联合测试覆盖 external-owner + `--force` 零写入、unknown authority fail-closed、Billion 正信号覆盖显式 DSH 断言，以及 save-token expansion 不会产生 replacement event。
