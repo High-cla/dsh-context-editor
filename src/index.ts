@@ -16,6 +16,9 @@ import { firstPruner } from './registry.ts'
 import { DEFAULT_CONFIG, measureContent } from './truncate.ts'
 import { recordAdmission } from './admission-stats.ts'
 import type { ToolBudget, TruncateConfig } from './truncate.ts'
+import { manualWriteBlockReason } from './write-guard.ts'
+import type { ManualContextAuthority } from './write-guard.ts'
+import type { PrunableSession } from './session-view.ts'
 
 /** Cordis plugin name. */
 export const name = 'context-editor'
@@ -33,6 +36,8 @@ export interface Config {
     readonly marker?: string
     readonly toolBudgets?: Readonly<Record<string, ToolBudget>>
   }
+  /** Manual pruning writes are enabled only after an explicit DSH-surface ownership attestation. */
+  readonly manual?: { readonly contextAuthority?: ManualContextAuthority }
 }
 
 /** Resolved truncation budget from plugin config. */
@@ -94,7 +99,13 @@ export function apply(ctx: Context, config: Config = {}): void {
   }, 'context-editor: /context-inspect')
 
   ctx.effect(function* registerPruneCommand() {
-    yield ctx.commands.register(createPruneCommand({ resolvePruner: (agent) => resolvePrunerFor(ctx, agent) }))
+    yield ctx.commands.register(createPruneCommand({
+      resolvePruner: (agent) => resolvePrunerFor(ctx, agent),
+      writeBlockReason: (_agent, session) => manualWriteBlockReason(
+        config.manual?.contextAuthority ?? 'unknown',
+        session as PrunableSession,
+      ),
+    }))
   }, 'context-editor: /context-prune')
 
   if (admission.enabled === false) return
