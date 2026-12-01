@@ -1,0 +1,129 @@
+# 08. 外部插件协同与能力归属
+
+> 状态：2026-12-01 代码/文档审查结论。DSH 运行时事实以 `docs/06-runtime-recon.md` 的 0.2.2-rc.5 本机证据为准；第三方插件行为以各自仓库当前 README / CHANGELOG 为准。安装了包不等于它正在接管当前会话。
+
+## 1. 产品定位：协调层，不是第二套压缩引擎
+
+`dsh-context-editor` 负责：
+- 读取 DSH session surface，并明确区分宿主本地历史与 provider 实际请求上下文；
+- 展示策略归属、处理状态、token/缓存证据和冲突诊断；
+- 在没有专用插件承担某个 seam 时，提供显式 opt-in 的准入限幅；
+- 在宿主视图与 provider 视图一致、且没有外部压缩锁定时，提供用户显式的预览/裁剪；
+- 对其他插件拥有的内容保持只读，不重写它们的 marker、checkpoint、spill locator 或归档。
+
+它不再把 Live Compact、长期层级压缩、结构化 tool-output compressor 或 thinking rewriter 作为本项目要另写一份的能力。
+
+## 2. 能力归属矩阵
+
+| 阶段 / 对象 | 主责组件 | 自动性 | Context Editor 的职责 |
+|---|---|---|---|
+| 工具结果首次进入 surface 前 | `dsh-plugin-save-token` | 工具结果自动经过压缩/去重策略；符合门槛才改写 | 观测，不再二次压缩。仅在 save-token 未安装/未启用时，才启用本项目 M2 作为简化 fallback |
+| 工具结果进入历史后的旧结果处理 | 当前 profile 的唯一 `toolResultPruner` 所有者（例如 dsh-live-compact 或 cache-safe pruner） | 由该所有者按其阈值/阶段触发 | 不并列注册第二个同名 service；不安装本项目 pruner shim 与现有所有者争抢 |
+| 长会话的分层折叠与按需恢复 | `billion-context` | DSH 原生插件/代理模式下，由模型调用上下文管理工具，代理侧执行 compress/decompress | 不实现第二套分层摘要；显示 provider-side 指标/来源，并保护其折叠区间和工具 |
+| 回合结束的本地增量 compact | `dsh-live-compact`（仅在 Billion Context 不拥有该泳道时） | 每轮结束自动检查候选；超过门槛才切片 | 不接管 `ctx.compaction`；不复制其切点、备份、shadow、checkpoint 及失败恢复逻辑 |
+| thinking block | `dsh-plugin-iot-thinking` | 启用后在 `llm/stream` 的 block-end 按档位改写 | 不二次摘要/删除 reasoning；保留其生成后的结果和原生 block 语义 |
+| 用户显式历史编辑 | `dsh-context-editor` | **非自动**，必须 preview + apply | 只允许操作 DSH 自己拥有且能证明 provider 对齐的范围；否则拒绝写入 |
+
+## 3. 与四个指定项目的协同契约
+
+### 3.1 billion-context：provider-side 长会话压缩所有者
+
+`billion-context` 的 DSH 插件模式通过模型侧 context-management tools 和代理执行分层 compress/decompress；压缩范围保留在其自己的状态/历史机制中，不等同于 DSH 本地 session surface 的原地改写。
+
+重要后果：
+- DSH 本地 transcript 可能仍保留未折叠历史；本地 `session.surface` 的 token 估算不能冒充下一次 provider request 的真实输入量。
+- 开启 Billion Context 时，Context Inspector 必须分开显示 `DSH surface estimate` 与 `provider effective context`。后者优先读取 Billion Context 的 `/acp` 或 `GET /__bili/plugin/status`（并标注 `contextTokensSource`）；无法读取时显示 unknown，不用本地值填补。
+- Billion Context 管理的 folded range、compress/decompress 工具及其 marker 对本项目是只读边界。本项目的 surface replacement 不能假定会同步修改 Billion 的 provider-side session。
+- **Billion Context active 时，当前 M5 `--force` 不可作为绕过保护的通用开关。** 未具备 provider range ↔ DSH surface 的可验证映射前，手动写入应禁用或仅允许已证明不在 Billion 管理范围内的节点。
+
+本项目不实现 M4 自己的层级摘要、解压工具、代理或模型决策提示。
+
+### 3.2 dsh-live-compact：回合结束本地 compact 的可选所有者
+
+其独立能力包括本地回合结束扫描、增量切片、checkpoint/spine、shadow 原文备份与失败时保留原段。它不是本项目应重写的模块。
+
+所有权规则：
+- 没有 Billion Context active 时，可以让 dsh-live-compact 单独接管回合结束 compact。
+- Billion Context active 时，必须确认 Live Compact 已进入 stand-down 兼容路径；不能让两个引擎同时改写同一会话。
+- Live Compact README 当前将 1.1.14 作为默认安装版本；1.1.15 是显式安装的兼容版本，增加 `SPINE_STAND_DOWN=1` 下由 Billion 负责新压缩、Live Compact 只读恢复旧卡片的路径。只有确实需要旧卡片恢复时才评估 1.1.15；不要因版本号更新就默认升级。
+- 运行状态须用 `dsh-live-compact status` / 日志确认；`package.json` 中存在依赖或 `takeoverPresets` 配置本身，不足以证明当前会话的唯一 active owner。
+
+**M3 冲突：** Live Compact 可能在隔离 agent scope 中提供 `toolResultPruner`。本项目的 `packages/pruner-shim` 若在相同 consumer scope 提供同名 service，会成为另一个 provider。联合 profile 不应启用该 shim；除非运行时审计证明没有外部 provider，且明确选择 Context Editor 作为唯一 pruner owner。
+
+### 3.3 dsh-plugin-save-token：工具结果准入阶段的主责
+
+`dsh-plugin-save-token` 已覆盖本项目 M2 想解决的大部分场景：
+- 在 `tools/post-execute` 准入阶段处理工具输出；
+- 优先使用结构感知、可逆压缩（包括 TOON-style 无损编码），而不是单纯 head/tail 截断；
+- 通过 DSH `spillStore` 保存原文，并提供 `save_token_expand` / locator；
+- 对短时间重复输出做 dedupe，并提供 token/缓存统计面板；
+- 可选 compaction assist 默认关闭。
+
+所以本项目 M2 必须是**后备能力而非并行压缩器**：
+- profile 已启用 save-token：设置 `context-editor.admission.enabled: false`；
+- 只有 save-token 缺席/停用且用户显式选择 Context Editor owner 时，才设为 `true`；
+- 不按 marker 文本猜测插件是否活跃，不自动与另一个 waterfall listener 争夺写入顺序；
+- 本项目手动裁剪遇到 `[save-token #…]`、`save_token_expand` 返回或 spill locator 时必须跳过，除非通过 save-token 正式 API 验证了可恢复性；
+- 不实现第二套 spill store、expand 工具、TOON 编码、结构压缩和 dedupe。
+
+### 3.4 IoT Items of Thoughts：thinking block 的唯一改写者
+
+当前 DSH 形态是 `dsh-plugin-iot-thinking`：在 `llm/stream` 的 thinking `block-end` 改写 thinking block，正文、工具调用、usage 和 finish 原样透传；失败或不满足策略时回退原文。其目标不是一般 transcript compaction。
+
+协同规则：
+- Context Editor 不读取 thinking 原文来生成第二份摘要，不将 reasoning 默认归类为可丢弃噪声；
+- Inspector 可以展示 block 类型、长度和 IoT 状态/账本引用，但不得再次写入该 block；
+- 不将 IoT 的 `thinking-rewritten` 事件当作压缩节省量；应以其 `block-replaced` 账本事件为准；
+- 当前 M0 的 web profile 依赖清单未记录 IoT 已安装，需单独确认是否启用；不能把参考项目状态当作运行状态。
+
+本项目不实现 thinking block 改写、档位 prompt、额外模型调用或 IoT 的事件账本。
+
+## 4. 当前 M0 profile 的实测事实与未闭合项
+
+`docs/06-runtime-recon.md` 记录的环境是 DSH 0.2.2-rc.5 / Node 24.15.0；当时 profile 依赖包括：
+- `dsh-live-compact@1.1.14`
+- `billion-context@0.1.218`
+- `dsh-plugin-save-token@2.4.1`
+
+同一份 profile dump 显示 preset 内存在隔离的 `compaction` / `toolResultPruner` 服务组，并记录 Live Compact 的 `takeoverPresets: true`。这说明有明确的接管冲突面，但不单凭安装清单推断 Billion Context 代理正在处理每一次 provider request。IoT 未出现在该清单中。
+
+上线前必须逐 profile 验证：
+1. Billion Context native plugin 是否 active，provider request 是否真的经过代理；读取 `/acp` 或 plugin status。
+2. Live Compact 是否 owner、stand down 或只读 restore；读取 `dsh-live-compact status` 和运行日志。
+3. `toolResultPruner` 在实际 agent scope 中只有一个 provider。
+4. save-token 是否 active；确认 M2 关闭，并用 `/context-prune admission` 与 save-token 自身 dashboard 分开计量。
+5. 若 IoT 已启用，确认每块 thinking 只发生一次 rewrite，且失败回退原文。
+
+## 5. 推荐联合配置
+
+当前记录的 profile 已安装 save-token，因此首要配置是：
+
+```yaml
+- id: context-editor
+  config:
+    admission:
+      enabled: false # save-token owns tool-result admission
+```
+
+其余决策：
+- 不安装/启用 `dsh-context-editor/pruner` shim，除非明确选择它作为唯一 `toolResultPruner` provider。
+- 选择且只选择一个回合结束/长历史 compaction owner：Billion Context 或 Live Compact。若二者协同，按 Live Compact 版本说明启用 stand-down / legacy read-only restore，不让两边同时提交新 compact。
+- Billion Context active 时，provider-side 统计以其 status/ACP 为准；M5 写操作 fail closed，直到能映射 provider ranges。
+- IoT thinking rewrite 保持独立；Context Editor 不处理 reasoning。
+- 本项目 M4 与 M6 暂不自研；未来只能做外部 status/preview/recovery adapter，不复制摘要引擎。
+
+## 6. 联合验收
+
+- 大型 JSON/table/read/build 输出：save-token 进行一次准入改写；Context Editor Admission Guard 计数不增长；展开 marker 后原文可恢复。
+- 同一工具重复输出：只由 save-token 负责 dedupe；不得再出现 Context Editor 截断 marker。
+- 回合结束：验证只有一个 compaction owner 提交 replacement/checkpoint；若 Billion active，Live Compact 不写新切片。
+- Provider accounting：Billion active 时对比 `/acp` / status 与 DSH surface estimate，两个指标不得混标。
+- Thinking：IoT active 时对照 `block-replaced` / `block-kept` 账本；Context Editor 不增加二次 rewrite。
+- Manual prune：对 save-token marker、Billion fold range、Live Compact checkpoint/shadow card、IoT reasoning 和 delivered prefix 一律执行保护测试；provider ↔ surface 映射不明时拒绝提交。
+
+## 7. 证据来源
+
+- [billion-context](https://github.com/ranxianglei/billion-context) — [DSH client guide](https://github.com/ranxianglei/billion-context/blob/master/docs/clients.zh-CN.md)
+- [dsh-live-compact](https://github.com/Tranquillitatis-Lab/dsh-live-compact) — [README](https://github.com/Tranquillitatis-Lab/dsh-live-compact/blob/main/README.md) / [CHANGELOG](https://github.com/Tranquillitatis-Lab/dsh-live-compact/blob/main/CHANGELOG.md)
+- [dsh-plugin-save-token](https://github.com/vibe-any/dsh-plugin-save-token) — [README](https://github.com/vibe-any/dsh-plugin-save-token/blob/main/README.md)
+- [IoT-items-of-thoughts](https://github.com/Roninton/IoT-items-of-thoughts) — [DSH plugin README](https://github.com/Roninton/IoT-items-of-thoughts/blob/main/dsh-plugin-iot-thinking/README.md)
