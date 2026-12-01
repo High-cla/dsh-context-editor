@@ -2,13 +2,13 @@
 
 ## 里程碑
 
-### M0 — Runtime reconnaissance
+### M0 — Runtime reconnaissance ✅ 已完成（见 `docs/06-runtime-recon.md`）
 交付目标 DSH/Node 版本、profile dump、session event/surface API、compaction service、toolResultPruner row/scope、tools/post-execute 类型与真实调用顺序、UI 扩展点和 provider telemetry 字段。退出条件：所有实现点都有当前安装版本的源码/文档/集成测试证据。
 
-### M1 — Read-only Context Inspector
+### M1 — Read-only Context Inspector ✅ 内核已完成（`src/inspector.ts`）
 实现 surface 列表、role/tool/time/seq/preview、token estimate + provenance、delivery classifier、候选原因、preview revision。退出条件：只读模式不写 session；展示顺序与 DSH 原生 deriveMessages 一致。
 
-### M2 — Admission Guard
+### M2 — Admission Guard ✅ 逻辑与测试完成（`src/truncate.ts`、`src/admission.ts`）
 实现 tools/post-execute listener、tool-specific truncation、code-point safe slicing、rich block preservation、error handling 和统计。退出条件：大工具结果首次进入 surface 时已限幅；无后续 replacement；前序 waterfall 决策不被破坏。
 
 ### M3 — Guarded toolResultPruner
@@ -17,8 +17,12 @@
 ### M4 — Live Compact
 实现完成回合触发、cache spine/checkpoint floor、收益阈值/recent-turn keep window、balanced range planner、官方 compact/checkpoint API 和新活动时 abort/replan。退出条件：不越过旧 checkpoint；不重压旧卡；不处理活动回合；token 节省和范围可审计。
 
-### M5 — Manual Prune UI/Command
+### M5 — Manual Prune UI/Command ✅ 命令形态完成（2026-12-01，见 ADR 0003）
 实现逐条/多选/完整组/整会话候选预览、确认、revision CAS、native surface replacement、Force 风险提示和 post-commit reload。退出条件：stale preview 返回 conflict；UI 不乐观删除；模型可见 projection 与原生读取一致。
+
+已落地：`/context-prune`（预览 + `apply <revision> <ids|all> [--force]`）、`src/planner.ts`（纯规划）、
+`src/session-view.ts`（surface revision，折入交付边界）、`scripts/m5-prune-command-test.mts`（24 项断言）。
+未做：Web GUI 面板与点选交互（需要 client 插件构建），命令的 undo。
 
 ### M6 — Memory distillation
 实现项目事实/约束/决策/待办结构化记忆、source refs、版本化、去重和冲突处理。退出条件：压缩 transcript 不等于丢失项目状态；记忆来源可追溯；新事实可 supersede 旧事实。

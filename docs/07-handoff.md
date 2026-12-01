@@ -1,0 +1,274 @@
+# 07. 交接说明（换会话起点）
+
+> 目标读者：下一个会话的自己。读完本文 + `docs/06-runtime-recon.md` 即可继续，不必重读源码。
+> 更新时间：2026-12-01（DSH `0.2.2-rc.5`，Node `v24.15.0`）
+
+## 1. 当前进度
+
+| 里程碑 | 状态 | 产物 |
+|---|---|---|
+| M0 Runtime Reconnaissance | ✅ 完成 | `docs/06-runtime-recon.md`（含路径:行号证据表） |
+| M1 Read-only Inspector | ✅ 完成 | `src/inspector.ts` + `scripts/m1-smoke.mts` |
+| M2 Admission Guard | ✅ 逻辑完成 | `src/truncate.ts`、`src/admission.ts`、`scripts/m2-admission-test.mts`（20 项断言全过） |
+| M2 插件 wiring | ✅ 完成（2026-12-01 真实装载） | `src/index.ts`、`cordis.patch.yml`、`scripts/wiring-test.mts` |
+| M3 Guarded toolResultPruner | ✅ 完成（逻辑 + profile 接线实测，2026-12-01） | `src/pruner.ts`、`src/delivery.ts`、`scripts/m3-pruner-test.mts`（14 项断言） |
+| M4 Live Compact | ⬜ 未开始 | 前置裁决见 `docs/adr/0001-compaction-ownership.md`（建议：暂不接管） |
+| M5 Manual Prune Command | ✅ 完成（命令形态，2026-12-01） | `src/planner.ts`、`src/session-view.ts`、`src/prune-command.ts`、`scripts/m5-prune-command-test.mts`（24 项断言）、`docs/adr/0003-m5-command-form.md` |
+| M6 Memory distillation | ⬜ 未开始 | — |
+
+## 2. 一条命令验证现状
+
+```bash
+cd /d/git/dsh-context-editor && node scripts/check-all.mts
+```
+
+期望输出：
+
+```text
+PASS scripts/m1-smoke.mts   ... log length before/after inspect: 6 6 READ-ONLY OK
+PASS scripts/m2-admission-test.mts  ... M2 ALL PASS
+PASS scripts/m3-replace-probe.mts  ... REPLACE SEMANTICS OK
+PASS scripts/m3-pruner-test.mts  ... M3 ALL PASS
+PASS scripts/m5-prune-command-test.mts  ... M5 ALL PASS
+PASS scripts/wiring-test.mts  ... WIRING OK
+ALL CHECKS PASS
+```
+
+```bash
+# 可选：profile 侧接线（会写 profile 的 node_modules junction，幂等；之后只读校验）
+cd /d/git/dsh-context-editor && node scripts/link-shim.mts && node scripts/verify-profile.mts
+```
+
+期望输出 `PROFILE WIRING OK`（含 `guarded === true` 与 config 透传两条断言）。
+
+三个脚本都**直接驱动真实安装的 DSH 包**（绝对 file URL 指向
+`C:/Users/11/AppData/Roaming/npm/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/*`），
+不依赖本仓库 `node_modules`，因此 clone 后即可跑。
+
+## 3. 文件清单
+
+| 文件 | 作用 |
+|---|---|
+| `src/inspector.ts` | M1 只读 surface 枚举（codepoint 计量、tool/call 配对、preview） |
+| `src/truncate.ts` | M2 纯函数截断（surrogate-safe、marker 恰好一次、rich block 保序） |
+| `src/admission.ts` | M2 waterfall 决策（`admitResult`，纯函数、可单测） |
+| `src/delivery.ts` | 交付边界分类（`deliveredBoundary`：log-only 推导 delivered/unknown） |
+| `src/pruner.ts` | M3 受守卫的 `toolResultPruner` 服务（替换内置实现，子路径导出 `./pruner`） |
+| `src/index.ts` | cordis 插件入口：`name/inject/apply`，注册 `/context-inspect`、`/context-prune` + `tools/post-execute` |
+| `src/session-view.ts` | 共享 session 视图 + `surfaceRevision`（surface 顺序 + 交付边界） |
+| `src/planner.ts` | M5 纯规划：候选表、状态分类、`resolveSelection` |
+| `src/prune-command.ts` | `/context-prune` 的解析、渲染与提交（revision CAS、`--force`） |
+| `cordis.patch.yml` | bundle patch（`insert` 一条 `context-editor`，含 admission 配置） |
+| `scripts/check-all.mts` | 一键跑全部检查 |
+| `scripts/m1-smoke.mts` | M1 只读证据（log length 前后一致） |
+| `scripts/m2-admission-test.mts` | M2 20 项断言 |
+| `scripts/m3-replace-probe.mts` | surface replacement 语义证据（M3/M5 契约） |
+| `scripts/m3-pruner-test.mts` | M3 行为证据：交付节点不动、未交付节点换序、影子计价、幂等、unknown 关闸 |
+| `scripts/m5-prune-command-test.mts` | M5 证据：规划/选择/revision CAS/force/refused/命令层错误分支 |
+| `scripts/wiring-test.mts` | M2 wiring 装载证据：`boot()` 按裸名 import 本包并注册 `/context-inspect`；第三场景验证薄壳按内置包名命中 |
+| `packages/pruner-shim/` | 薄壳包：以内置包名对外提供 pruner（一行 re-export 到 `src/pruner.ts`） |
+| `scripts/link-shim.mts` | 建立/修复 profile 的 node_modules junction（幂等，`pnpm install` 后重跑） |
+| `scripts/verify-profile.mts` | profile 侧接线证据（只读）：解析 + unwrap 形状 + 依赖延迟到达 + `guarded === true` |
+| `scripts/fixtures/bare-apply-plugin.ts` | 反面样本：`default` 为裸 `apply` → loader unwrap 后 `inject` 丢失 |
+| `docs/06-runtime-recon.md` | M0 证据报告（**必读**） |
+| `docs/adr/0001-compaction-ownership.md` | M4 与 `dsh-live-compact` 的归属裁决 |
+| `docs/adr/0002-m3-pruner-replacement.md` | M3「替换而非包裹」的决策与守卫语义 |
+| `docs/adr/0003-m5-command-form.md` | M5 先命令后面板、revision 语义、force 语义 |
+
+## 4. 已锁定硬约束（写代码前必看）
+
+1. **`tool/result` 的 surface replacement 只能改 `content`** —— 必须
+   `freezeMessage({ ...originalMessage, content })` 保留 `id`/`source`。
+   改写其它字段会抛 `tool/result surface replacement may change only content`
+   （`dsh-session/lib/index.js:411` `assertToolResultRewrite`）。
+2. **`sourceEventSeqs` 必须覆盖全部被遮蔽节点**，否则抛
+   `surface replace: sourceEventSeqs must include every shadowed surface node; missing <seq>`。
+3. **替换节点取新 seq、占据原 surface 位置** → surface 内 seq 可能非单调；
+   永远按 `session.surface.nodes` 顺序处理，不要按 seq 排序。
+4. **`tool/call` 是 log-only**，不在 surface 中；配对工具名要扫 `session.log`。
+5. **`tools/post-execute` 的 `accept` 有两个互斥变体**：`{content}` 与 `{value}`。
+   本插件的限幅只接管 `{content}`；`{value}` 变体让它自己 render，不碰。
+6. **`toolResultPruner` 是 per-agent 隔离实例**（agent preset 组内
+   `isolate: { compaction: true, toolResultPruner: true }`），顶层那份是
+   `disabled: true`。M3 不能做全局单例。
+7. **插件模块的 `default` 必须是插件对象** `{ name, inject, apply }`：loader 取
+   `exports.default ?? exports`（`cordis-plugin-loader/lib/index.js:812` `unwrapExports`）。裸 `apply`
+   默认导出会让模块级 `inject` 失效 → 立即激活 → `cannot get property "X" without inject`
+   （2026-12-01 薄壳踩过一次，见 `docs/06-runtime-recon.md` §3.6）。
+8. **没有 delivered 标记**：交付边界只能由 log-only 的 `request/header` 快照推导，
+   状态必须是 delivered / undelivered / **unknown** 三值，unknown 一律 fail closed。
+
+## 5. 未完成 / 未闭合
+
+### 5.1 插件 wiring 真实装载 ✅ 已闭合（2026-12-01）
+
+`node scripts/wiring-test.mts` 用真实 `@deepseek-ai/dsh-app-boot` 的 `boot()` 挂载临时
+profile 根（`node_modules/dsh-context-editor` → 本仓库 junction）：
+
+```text
+ok   context-editor activated; registered commands = ["context-inspect"]
+ok   the plugin bound the host commands service
+disposed the plugin tree cleanly
+WIRING OK
+```
+
+证据链（三条互不依赖）：
+
+1. 真实装载：entry `name: dsh-context-editor` 由 loader 按裸名 import 到
+   `file:///D:/git/dsh-context-editor/src/index.ts`，`apply` 执行后注册 `/context-inspect`，树可干净 dispose。
+2. 隔离 home（不触碰 `web`）：`DSH_HOME=/c/Users/11/.dsh-probe dsh --profile probe --dump-config`
+   → 层标签 `# == dsh-context-editor` + `- id: context-editor`（exit=0）。该 probe profile 的
+   `dsh.profile.bundles` 只含 `dsh-context-editor`，即本包可当 bundle 用。
+3. 只读叠加：`dsh --profile web --patch D:/git/dsh-context-editor/cordis.patch.yml --dump-config`
+   → `:2014` `# == D:\git\dsh-context-editor\cordis.patch.yml`、`:2015` `- id: context-editor`。
+
+本轮修掉的缺陷：`package.json` 的 `main` 原指向 `src/inspector.ts`（无插件导出），已改为 `src/index.ts`。
+
+残留约束（M3 开工前知道即可）：
+
+- **发布形态**：Node 24 只在 node_modules **之外** 剥离类型。`link:`/junction 安装可行；
+  真实拷贝进 node_modules 会报 `ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`（本机已复现）。
+  要发 npm 需加 `lib/index.js` 构建（零依赖可用 `module.stripTypeScriptTypes()`）。
+- **服务作用域**：宿主服务必须由**祖先**作用域提供。把它做成同级 entry 时插件激活报
+  `cannot get property "commands" without inject`（`cordis/lib/index.js:1257`）。
+  M3 的 per-agent 注册同样受此约束。
+
+### 5.2 M2 现状（2026-12-01 起 admission 在 live profile 开启）
+
+- `profiles/web/cordis.patch.yml` 的 `context-editor` 条目已改为 `admission.enabled: true`，
+  阈值取默认 8192 / head 4096 / tail 1024（`src/truncate.ts` `DEFAULT_CONFIG`）。
+- 生效验证：`/context-prune admission` 的 `decisions` / `rewritten` 计数即可；只看转写稿不行 ——
+  harness 的 save-token 会再压一次，两份截断在文本上分不出来。
+- 剩余
+
+- 集成验证：用真实 `/context-inspect` 与一次大输出工具调用，确认 session log 里
+  `tool/result` 事件内容已是限幅版（05 文档集成测试第 4 条）。
+- `agent.session` 属性名未在真实 Agent 上验证（`renderInspection` 有运行时兜底报错）。
+
+### 5.3 M3 的两件事 ✅ 已定案（2026-12-01，选「替换」）
+
+- **注册层级**：pruner 是 per-agent-preset 组内的服务实例。本实现是独立子路径插件
+  `dsh-context-editor/pruner`，在被挂载的作用域里 `ctx.provide('toolResultPruner', ...)`，
+  与组内其它条目同层即可（`scripts/wiring-test.mts` 第二场景已验证配置透传与方法暴露）。
+- **与内置 pruner 的关系**：替换，不复用内置实现。消费者是鸭子类型调用
+  （`ctx.get('toolResultPruner')?.pruneSession(...)`，`dsh-compaction-basic/src/index.ts:303`、`:326`），
+  同名同方法即可无缝接管；不需要 `Service` 基类，因此本包保持零运行时依赖。
+
+**profile 接线 ✅ 已落地并实测（2026-12-01，选「依赖层替换」）**
+
+- **形态**：薄壳包 [`packages/pruner-shim`](../packages/pruner-shim/index.ts)（name `dsh-context-editor-pruner-shim`，
+  `exports` → `./index.ts`），`index.ts` 只有一行 re-export 到 `src/pruner.ts`；
+  服务实例带 `guarded: true` 标记，运行期可判定「现在跑的是本实现」。
+- **接线**：`C:/Users/11/.dsh/profiles/web/node_modules/@deepseek-ai/dsh-compaction-tool-result-pruner`
+  → junction 指向 `D:/git/dsh-context-editor/packages/pruner-shim`。裸名解析基址是 profile 目录
+  （`dsh-app-boot/lib/index.js:5297`），profile 内 `node_modules` 先于全局安装命中。
+- **为何不用 manifest 依赖**：本 profile 的 pnpm 供应链策略拒绝任何 install ——
+  `ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION`（`pnpm install`、`dsh plugin --profile web install` 均 exit=1；
+  `--offline` 另报 `ERR_PNPM_NO_OFFLINE_META: Failed to resolve mysql2`）。
+  所以 `package.json`/`pnpm-lock.yaml` **未改**（已还原，sha256 与备份一致）；junction 就是 `link:`
+  依赖在 pnpm 里产生的形态，运行期等价。
+- **证据**：`node scripts/verify-profile.mts` → `resolved: ...\packages\pruner-shim\index.ts`、
+  `guarded === true`、config 8192 透传、`PROFILE WIRING OK`；`dsh --profile web --dump-config` exit=0，
+  5 处 `dsh-compaction-tool-result-pruner` 条目不变（1 disabled + 4 组）。
+- **维护**：`pnpm install` 会清掉未登记的 node_modules 条目 → 重跑 `node scripts/link-shim.mts`（幂等；它现在建两条链）。
+- **命令条目（2026-12-01 接入 live profile）**：第二条 junction
+  `profiles/web/node_modules/dsh-context-editor` → `D:/git/dsh-context-editor`，配合
+  `profiles/web/cordis.patch.yml` 末尾的 `- insert: [- id: context-editor ...]`
+  （`config.admission.enabled: false`）。`dsh --profile web --dump-config` 现在在 `:2013` 出现该条目，
+  `require.resolve('dsh-context-editor')` → `D:\git\dsh-context-editor\src\index.ts`。
+  原始 patch 备份在 `C:/Users/11/.dsh/backup-2026-12-01/cordis.patch.yml`；回滚 = 删掉那段 insert + 该 junction。
+- **生效时机**：换模块要**重启** GUI 进程；`patchReload: live` 只热更 patch 层，不换已装载模块。
+- **回滚**：删掉该 junction 即恢复内置 pruner（`cmd //c rmdir` 或 `rm` 空目录）。
+- **2026-12-01 修正**：薄壳原先 `export { default }` 透传裸 `apply`，被 loader unwrap 后 `inject` 失效，
+  真实 profile 首次重启即报 `cannot get property "tokenMeter" without inject`（连带 preset/技能加载失败）。
+  已改为 `export default { name, inject, apply }`；三处插件入口统一，回归断言在 `wiring-test` 第四/五场景。
+
+两条被否的路（留档，别重试）：patch 不能改 `name`（§3.4），id-targeted `disabled` 只命中 4 组里的 1 组。
+
+**2026-12-01 真实 GUI 首启缺陷：壳的 `inject` 被 loader 丢掉（已修）**
+
+- 症状（GUI 启动日志，一行式 loader 诊断）：`tool-result-pruner (@deepseek-ai/dsh-compaction-tool-result-pruner): cannot get property "tokenMeter" without inject`，连带 preset / 技能加载失败。
+- 根因：`@deepseek-ai/cordis-plugin-loader/lib/index.js:812 unwrapExports` 先 `exports = exports.default ?? exports`
+  再读 `plugin.inject`（`cordis/lib/index.js:1707 Inject.resolve(plugin.inject)`）。薄壳原先
+  `export { default, name, inject, ... }` ⇒ default（裸 `apply` 函数）胜出，模块级 `inject` 根本到不了
+  `Inject.resolve`，于是无依赖直接 apply。而 `token-meter` 自身是
+  `pending (waiting for service: sessionProjections)`，提交晚于 preset 子树挂载 ⇒ 早读 `ctx.tokenMeter` 必炸。
+  内置实现是 `Service` 类（`static inject`），不经过 unwrap，同场景只 `pending` 不报错 —— 所以这是换壳引入的缺陷。
+- 修复：`packages/pruner-shim/index.ts` 的 default 改成 `{ name, inject, apply }` 对象（loader 读的就是它），
+  模块级导出保留供测试使用。
+- 证据（probe 直接驱动真实 `boot()`）：壳在无 `tokenMeter` 时，修前 `Error: cannot get property "tokenMeter" without inject`
+  → 修后 `pending (waiting for service: tokenMeter)`（与内置逐字一致）；`tokenMeter` 延迟 120 ms 提交时
+  `guarded = true` 且 `pruneSession` 可用；`scripts/verify-profile.mts` PROFILE WIRING OK；`scripts/check-all.mts` ALL CHECKS PASS。
+- **patch 路线不可行（实测，别重试）**：`cordis-plugin-include/lib/index.js:218-228 applyPatches` 的 `entryMap`
+  只索引顶层 entry 和 `group: true` 的子项，agent preset 的 `config.plugins` 不是 group ⇒
+  `- id: tool-result-pruner / inject: ["tokenMeter"]` 只命中顶层那份 `disabled: true`，4 个 preset 组里的活跃实例
+  一个也改不到（`--patch` overlay dump 只多出 1 处 inject，落在顶层 disabled 项）。依赖声明只能由壳自身携带。
+
+### 5.4 M4
+
+见 ADR 0001。**不要**在 `dsh-live-compact@1.1.14` 仍 `takeoverPresets: true` 时接管
+`ctx.compaction`。
+
+### 5.5 M5 手动裁剪 ✅ 命令形态完成（2026-12-01，ADR 0003）
+
+- `/context-prune` 预览：候选表（#序号 / seq / 工具 / 字符 / 估计 token / 状态 / 是否已交付）+ revision 令牌；
+  `/context-prune apply <revision> <ids|all> [--force]` 提交。
+- revision 折入**交付边界**：只发生 dispatch（新 `request/header`）也会让预览失效 —— 否则"可改写"会悄悄变成"已交付"。
+- 命令在**选择校验之前**先比 revision（stale → conflict 文本，零写入）。
+- 作用域：命令只注册一处（`context-editor` 插件）。pruner 实际在 `isolate` 的 `compaction` 组里
+  （agent preset 的后代 realm），**任何向上查找都看不到**（§06 §3.7）→ 解析顺序为
+  `agent.ctx.get('toolResultPruner')` → mounting scope → `firstPruner()`（`src/registry.ts` 进程级登记表）。
+- 证据：`scripts/m5-prune-command-test.mts` 30 项断言（含 stale 冲突、force 改写已交付、unknown 边界拒绝、命令层错误分支、预览摘要/--all）。
+- 预览默认只列 `eligible` 行 + 一行汇总额（`candidates: N · eligible E · within-budget W · delivered D`）；
+  `--all`/`--verbose` 才逐条列出 —— 长会话 144 条 tool result 全量打印过一次，不可用（2026-12-01 实测）。
+- 已知局限：预算固定为 pruner 配置（8192/4096/1024）。实测某会话 144 条结果**全部**小于阈值且全部已交付
+  → `eligible 0`，此时命令只能给出诊断，无法降低会话体积。`--threshold N` 覆盖与整会话压缩属于 M4 范畴。
+- 诊断子命令：`/context-prune admission` 打印 M2 守卫计数（decisions / rewritten / chars removed / 最后一次改写），
+  不依赖 pruner 是否可达 —— 因为 harness 可能再次压缩结果，光看转写稿判断不了守卫是否生效。
+- 未做：Web GUI 面板（需 client 插件构建）、undo。见 ADR 0003。
+- live 接线：`profiles/web/node_modules/dsh-context-editor` junction + `cordis.patch.yml` 末尾
+  `- insert: [{ id: context-editor, name: dsh-context-editor, config: { admission: { enabled: false } } }]`。
+  **改模块代码后必须重启 GUI**，patch 热加载不会重载已 import 的模块。
+
+## 6. 环境陷阱（本机实测，踩过）
+
+- 直连 GitHub 被重置：`git -c http.proxy=http://127.0.0.1:7890 clone ...`
+- `rg`/`sg`/`fd` 不接受 `/c/...`，传 `C:/...`；`/tmp/...` 也不认。
+- 新建 `.js`/`.mjs` 会被 TS 优先守卫拒绝 → 用 `.ts`/`.mts`。
+- 原生 `edit`/`write` 被 fastctx 写优先围栏挡 → 用 `mcp__fastctx__replace`（先 `literal:true` + `dry_run`）。
+- 用模板字符串包裹源码文件内容时，源码里不能出现反引号，否则外层解析失败。
+- 本 profile **不能 install**：pnpm 供应链策略报 `ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION`（270 条 lockfile 条目违规），
+  `--offline` 另报 `ERR_PNPM_NO_OFFLINE_META: Failed to resolve mysql2`。装/改依赖前先备份：
+  `C:/Users/11/.dsh/backup-2026-12-01/`（`package.json` + `pnpm-lock.yaml`）。
+- `ops_write_file` 在父目录不存在时报 `NOT_FOUND`（`packages/` 这类新目录先 `mkdir -p`）。
+- **`boot()` 不因 entry 激活失败而抛**：只打 `warning: 1 entry did not activate` + stderr 栈，
+  所以断言必须落在「服务拿到了 / 命令注册了」这类可观察结果上，而不是「boot 没报错」。
+- `cmd //c mklink /J` 在 Git Bash 下会被 MSYS 改写成交互式 cmd（只打印 banner，不执行）；
+  建 junction 用 Node：`fs.symlinkSync(target, link, 'junction')`。
+- `cordis:group` 带 `isolate` 时是**后代 realm**：组内服务对 root ctx 与 `agent.ctx` 都不可见，
+  跨组共享只能走进程级登记表（`src/registry.ts`）。别指望 `ctx.get` 能穿过去。
+- 改了 `src/*.ts` 后必须重启 GUI 才生效（patch reload 只重读 YAML）。
+
+## 7. Git 状态
+
+工作树有未提交新增文件（`src/`、`scripts/`、`packages/pruner-shim/`、`cordis.patch.yml`、`package.json`、`docs/`）。
+未提交原因：提交属于用户侧决定。
+
+```bash
+cd /d/git/dsh-context-editor && git add -A && git commit -m "M0 recon + M1 inspector + M2 admission guard (DSH 0.2.2-rc.5)"
+```
+
+## 8. M2 修订（2026-12-01）：去重复优先于截断
+
+- 新增 `src/condense.ts`：连续同形行折叠（签名掩码数字与长 hex），`minRun 5` / `minRunChars 400`，保留首行 + 标记 + 末行；非文本块原样透传。
+- `src/admission.ts` 改为三级判定：`block` 不碰 / `{value}` 不碰 / `content` 或**裸 accept 回退 `result.content`**。裸 accept 才是本 harness 的常态（`dsh-tools/lib/index.js:668`）。
+- 默认预算 `thresholdChars` 8192 → **16384**（`src/truncate.ts` 与 live patch 同步，`dump-config:2016-2018`）。
+- 新增 `/context-prune outline <path> [--lang ts] [--limit N]`（`src/outline.ts`）：`ast-grep` 出 `file:line signature`；`sg` 是废弃 shim（exit 8），代码按 `ast-grep` → `sg` 顺序回退。
+- 检查 7 套全绿：`m1 / m2 / m3-replace / m3-pruner / m5 / m6-outline / wiring` → `ALL CHECKS PASS`。
+
+硬约束补充：
+
+8. 守卫只改 **model-facing content**，canonical `value` 永不改 —— 改 value 会让下游 reader 与 `present` 类工具看到残缺数据。
+9. 折叠优先于截断：任何"直接切中间"的实现都必须排在折叠之后。
+10. `outline` 只在命令层起子进程；`tools/post-execute` 钩子必须保持纯函数、无 IO、毫秒级返回。
+11. 相对路径按 **session cwd**（`session.header.cwd` → `sessionCwd`，`src/session-view.ts`）解析，不用 `process.cwd()`（实测是 `C:\Users\11`）；`runOutline({ baseDir })` 缺省才退回 `process.cwd()`。

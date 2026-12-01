@@ -1,0 +1,88 @@
+// M3 test: the guarded toolResultPruner prunes undelivered over-budget results and
+// leaves every delivered node byte-identical.
+const DSH_NM = 'C:/Users/11/AppData/Roaming/npm/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai'
+
+const { Session } = await import('file:///' + DSH_NM + '/dsh-session/lib/index.js')
+const llm: any = await import('file:///' + DSH_NM + '/dsh-llm/lib/index.js')
+const { createPruner, PRUNE_MARKER } = await import('../src/pruner.ts')
+const { deliveredBoundary } = await import('../src/delivery.ts')
+
+let failed = 0
+const check = (ok: boolean, label: string): void => {
+  console.log((ok ? 'ok   ' : 'FAIL ') + label)
+  if (!ok) failed += 1
+}
+const meter = { estimateMessage: () => 42 }
+
+const session: any = Session.create('m3-pruner')
+const turn = 1
+const step = 1
+session.append('turn/start', { turn })
+session.append('user/message', llm.createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }), { surfaceOp: 'append' })
+
+const deliveredSeq = session.append('tool/result', {
+  turn,
+  step,
+  message: llm.createToolResultMessage({ callId: 'c-delivered', content: [{ type: 'text', text: 'D'.repeat(12000) }], isError: false }),
+}, { surfaceOp: 'append' }).seq
+
+const boundarySeq = session.append('assistant/message', {
+  turn,
+  step,
+  message: llm.createAssistantMessage({ content: [{ type: 'text', text: 'ok' }], source: { provider: 'p', model: 'm' } }),
+  stream: [],
+}, { surfaceOp: 'append' }).seq
+
+session.append('tool/call', { turn, step, callId: 'c-live', name: 'bash', arguments: '{}' })
+const liveSeq = session.append('tool/result', {
+  turn,
+  step,
+  message: llm.createToolResultMessage({ callId: 'c-live', content: [{ type: 'text', text: '🙂'.repeat(12000) }], isError: false }),
+}, { surfaceOp: 'append' }).seq
+
+const boundary = deliveredBoundary(session)
+check(boundary.seq === boundarySeq && boundary.source === 'assistant/message' && !boundary.unknown, 'boundary = last assistant/message (' + boundary.seq + ', ' + boundary.source + ')')
+
+const pruner = createPruner(meter, { thresholdChars: 8192, headChars: 4096, tailChars: 1024 })
+const result = pruner.pruneSession(session)
+check(result.pruned.length === 1 && result.pruned[0].originalSeq === liveSeq, 'pruned exactly the undelivered node (seq ' + liveSeq + ')')
+check(result.skippedDelivered === 1, 'skipped the delivered over-budget node')
+check(result.skippedUnknown === 0, 'boundary was trustworthy, nothing failed closed')
+
+const nodes = [...session.surface.nodes]
+check(nodes.includes(deliveredSeq), 'delivered node still on the surface')
+check(!nodes.includes(liveSeq) && nodes.includes(result.pruned[0].replacementSeq), 'undelivered node replaced in place')
+
+const deliveredText = session.deriveEventMessage(session.eventAt(deliveredSeq)).content[0].text
+check(deliveredText.length === 12000, 'delivered content byte-identical (12000 chars)')
+
+const replacement = session.eventAt(result.pruned[0].replacementSeq)
+const text: string = session.deriveEventMessage(replacement).content[0].text
+const markerCount = text.split(PRUNE_MARKER).length - 1
+check(markerCount === 1, 'marker appears exactly once')
+check(text.startsWith('🙂'.repeat(4096)) && text.endsWith('🙂'.repeat(1024)), 'head/tail windows are code-point aligned')
+check(text.isWellFormed(), 'no split surrogate pair')
+check(replacement.data.message.content[0].text.length === text.length, 'replacement kept the original event data fields')
+
+const shadow = session.eventAt(result.pruned[0].replacementSeq - 1)
+check(shadow?.type === 'compaction/prune' && shadow.data.shadowedSeqs?.[0] === liveSeq && shadow.data.shadowedTokenCount === 42, 'shadow-price event precedes the replacement')
+
+const logLength = session.log.length
+const second = pruner.pruneSession(session)
+check(second.pruned.length === 0 && session.log.length === logLength, 'second pass is a no-op (cache-stable)')
+
+// Fail closed when the log ends mid-flight.
+const unknownSession: any = Session.create('m3-pruner-unknown')
+unknownSession.append('turn/start', { turn })
+unknownSession.append('tool/result', {
+  turn,
+  step,
+  message: llm.createToolResultMessage({ callId: 'c-unknown', content: [{ type: 'text', text: 'U'.repeat(12000) }], isError: false }),
+}, { surfaceOp: 'append' })
+unknownSession.append('assistant/attempt', { turn, step, stream: [] })
+const unknownLog = unknownSession.log.length
+const unknownResult = pruner.pruneSession(unknownSession)
+check(unknownResult.skippedUnknown === 1 && unknownResult.pruned.length === 0 && unknownSession.log.length === unknownLog, 'ambiguous boundary fails closed (no writes)')
+
+console.log(failed === 0 ? 'M3 ALL PASS' : 'M3 FAILED: ' + failed)
+if (failed > 0) process.exitCode = 1

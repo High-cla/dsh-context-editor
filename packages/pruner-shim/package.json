@@ -1,0 +1,11 @@
+{
+  "name": "dsh-context-editor-pruner-shim",
+  "version": "0.0.0-local",
+  "private": true,
+  "type": "module",
+  "description": "Drop-in stand-in for @deepseek-ai/dsh-compaction-tool-result-pruner, backed by dsh-context-editor.",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "main": "index.ts"
+}

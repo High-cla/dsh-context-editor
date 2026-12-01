@@ -1,0 +1,207 @@
+/**
+ * M5 `/context-prune`: preview a guarded prune pass, then commit it with a
+ * revision check.
+ *
+ * Rules that keep this safe:
+ * - the preview is the only place candidates are chosen; `apply` re-plans from
+ *   the live surface and refuses when its revision no longer matches;
+ * - nothing is removed optimistically — `apply` writes native surface
+ *   replacements, so the model-visible projection is the session's own view;
+ * - rewording delivered nodes requires `--force`, which states the cache cost.
+ */
+import type { CommandInvocation, CommandResult } from '@deepseek-ai/dsh-commands'
+import { planPrune, resolveSelection } from './planner.ts'
+import type { PrunePlan } from './planner.ts'
+import type { PruneResult, PrunerService } from './pruner.ts'
+import { formatAdmissionStats } from './admission-stats.ts'
+import { formatOutline, runOutline } from './outline.ts'
+import { sessionCwd } from './session-view.ts'
+
+/** Command name, kept stable for docs and tests. */
+export const PRUNE_COMMAND = 'context-prune'
+
+/** Dependencies the command needs from its mounting plugin. */
+export interface PruneCommandDeps {
+  /** Resolve the pruner that belongs to the invoking agent's scope. */
+  resolvePruner(agent: unknown): PrunerService | undefined
+}
+
+/** Thousands-separated integer for report text. */
+function num(value: number): string {
+  return value.toLocaleString('en-US')
+}
+
+/**
+ * Render a plan as a summary plus the candidates worth acting on.
+ *
+ * A long session has hundreds of tool results; printing them all buries the one
+ * line that matters. The default view lists only what `apply` would touch, plus
+ * a count of everything else; `verbose` (`--all`) lists every node.
+ * @param plan - plan to render.
+ * @param options - `verbose` lists every candidate instead of only the eligible ones.
+ */
+export function formatPlan(plan: PrunePlan, options: { verbose?: boolean } = {}): string {
+  const lines: string[] = []
+  const delivered = plan.candidates.filter((candidate) => candidate.delivered).length
+  const withinBudget = plan.candidates.filter((candidate) => candidate.state === 'within-budget').length
+  lines.push(`surface: ${plan.candidates.length} tool result(s) · ${num(plan.surfaceChars)} chars · revision ${plan.revision}`)
+  lines.push(
+    plan.boundaryUnknown
+      ? 'boundary: unknown — delivered/undelivered cannot be derived (a pass fails closed unless --force)'
+      : `boundary: seq ${plan.boundarySeq} — nodes after it are safe to prune`,
+  )
+  lines.push(`candidates: ${plan.candidates.length} · eligible ${plan.eligibleCount} · within-budget ${withinBudget} · delivered ${delivered}`)
+
+  const shown = options.verbose === true ? plan.candidates : plan.candidates.filter((candidate) => candidate.state === 'eligible')
+  for (const candidate of shown) {
+    const flags = [candidate.state, candidate.delivered ? 'delivered (cache risk)' : 'undelivered']
+    lines.push(
+      `#${String(candidate.index).padEnd(3)} seq ${String(candidate.seq).padEnd(5)} ${candidate.tool.padEnd(12)} ` +
+        `${num(candidate.chars).padStart(9)} chars  ~${num(candidate.tokens).padStart(8)} tok  ${flags.join(' · ')}`,
+    )
+  }
+  if (options.verbose !== true && shown.length < plan.candidates.length) {
+    lines.push(`  … ${plan.candidates.length - shown.length} more node(s) hidden (/context-prune --all lists them)`)
+  }
+
+  lines.push(`eligible: ${plan.eligibleCount} node(s) · ${num(plan.eligibleChars)} chars · ~${num(plan.eligibleTokens)} tok`)
+  if (plan.eligibleCount === 0) {
+    lines.push('nothing to prune automatically: every tool result is within budget or already delivered.')
+    if (delivered > 0) {
+      lines.push('delivered nodes can only be rewritten with --force (prefix-cache cost); a smaller threshold needs a config change.')
+    }
+  } else {
+    lines.push(`apply: /context-prune apply ${plan.revision} <ids|all>   (add --force to include delivered nodes)`)
+  }
+  return lines.join('\n')
+}
+
+/**
+ * Render the outcome of a commit.
+ * @param result - outcome from the pruner.
+ * @param revision - revision the commit was made against.
+ */
+export function formatResult(result: PruneResult, revision: string): string {
+  if (result.status === 'conflict') {
+    return `conflict: the surface changed since the preview (${revision} → ${result.currentRevision ?? '?'}). \nRe-run /context-prune and confirm again; nothing was written.`
+  }
+  if (result.skippedUnknown === 1 && result.pruned.length === 0) {
+    return 'refused: the delivery boundary is unknown, so delivered nodes cannot be told apart.\nNothing was written. Use --force only if you accept prefix-cache invalidation.'
+  }
+  if (result.pruned.length === 0) {
+    const reasons = result.skippedSelection.map((skip) => `seq ${skip.seq}: ${skip.reason}`)
+    return ['nothing was pruned.'].concat(reasons.map((line) => '  ' + line)).join('\n')
+  }
+  const lines = [
+    `applied ${result.pruned.length} replacement(s) · removed ${num(result.charsRemoved)} chars · revision ${revision}`,
+  ]
+  for (const entry of result.pruned) {
+    lines.push(
+      `  seq ${entry.originalSeq} → ${entry.replacementSeq}  ${entry.callId === '' ? '' : entry.callId + '  '}` +
+        `${num(entry.charsBefore)} → ${num(entry.charsAfter)} chars`,
+    )
+  }
+  if (result.skippedDelivered > 0) lines.push(`  kept ${result.skippedDelivered} delivered node(s)`)
+  for (const skip of result.skippedSelection) lines.push(`  skipped seq ${skip.seq}: ${skip.reason}`)
+  lines.push('the surface is updated in place: the model sees the pruned text on its next request.')
+  return lines.join('\n')
+}
+
+/**
+ * Build the command definition.
+ * @param deps - access to the mounting plugin's scope.
+ */
+export function createPruneCommand(deps: PruneCommandDeps): {
+  readonly name: string
+  readonly description: string
+  readonly input: { readonly hint: string }
+  handler(invocation: CommandInvocation): CommandResult | Promise<CommandResult>
+} {
+  return {
+    name: PRUNE_COMMAND,
+    description: 'Preview and commit a guarded prune of tool results (M5)',
+    input: { hint: '[preview [--all]] | admission | outline <path> [--lang ts] [--limit N] | apply <revision> [ids|all] [--force]' },
+    handler(invocation: CommandInvocation): CommandResult | Promise<CommandResult> {
+      const agent = (invocation as unknown as { agent?: unknown }).agent
+      const session = (agent as { session?: unknown } | null | undefined)?.session
+      if (session === undefined || session === null) {
+        return { kind: 'error', text: 'context-prune: this agent exposes no session.' }
+      }
+      const words = String((invocation as unknown as { rawInput?: string }).rawInput ?? '').trim().split(/\s+/).filter(Boolean)
+      // A bare flag (`--all`) is still a preview, not an unknown subcommand.
+      const verb = words.find((word) => !word.startsWith('--')) ?? 'preview'
+      // Diagnostics must work even when the pruner is missing — that is exactly
+      // the case where it helps most.
+      if (verb === 'admission') return { kind: 'success', text: formatAdmissionStats() }
+      // Structural outline: reads a big file as a symbol list instead. Needs no
+      // pruner, so it answers in the same scope problems the other verbs report.
+      if (verb === 'outline') {
+        const rest = words.slice(1).filter((word) => !word.startsWith('--'))
+        const target = rest[0]
+        if (target === undefined) {
+          return { kind: 'error', text: 'context-prune: outline needs a file or directory path, e.g. /context-prune outline src/ --lang ts' }
+        }
+        const langEquals = words.find((word) => word.startsWith('--lang='))
+        const langIndex = words.indexOf('--lang')
+        const lang = langEquals !== undefined ? langEquals.slice('--lang='.length) : langIndex >= 0 ? words[langIndex + 1] : undefined
+        const limitEquals = words.find((word) => word.startsWith('--limit='))
+        const limitIndex = words.indexOf('--limit')
+        const limitRaw = limitEquals !== undefined ? limitEquals.slice('--limit='.length) : limitIndex >= 0 ? words[limitIndex + 1] : undefined
+        const limit = limitRaw === undefined ? undefined : Number.parseInt(limitRaw, 10)
+        // A relative path means "relative to the workspace", not to the daemon's
+        // launch directory, so the session's own cwd is the resolution base.
+        return runOutline(target, { lang, limit, baseDir: sessionCwd(session as never) }).then((result) =>
+          'symbols' in result
+            ? { kind: 'success', text: formatOutline(result) }
+            : { kind: 'error', text: 'context-prune: outline failed — ' + result.message },
+        )
+      }
+
+      const pruner = deps.resolvePruner(agent)
+      if (pruner === undefined) {
+        return {
+          kind: 'error',
+          text: 'context-prune: no toolResultPruner in this agent scope.\nCheck the profile wiring (node scripts/verify-profile.mts).',
+        }
+      }
+      const plan = pruner.plan(session as never)
+
+      if (verb === 'preview' || verb === 'list') {
+        const verbose = words.includes('--all') || words.includes('--verbose')
+        return { kind: 'success', text: formatPlan(plan, { verbose }) }
+      }
+      if (verb !== 'apply') {
+        return { kind: 'error', text: `context-prune: unknown subcommand "${verb}" (use preview, admission, outline <path>, or apply <revision> [ids|all] [--force]).` }
+      }
+
+      const force = words.includes('--force')
+      const rest = words.slice(1).filter((word) => !word.startsWith('--'))
+      const revision = rest[0]
+      if (revision === undefined) {
+        return { kind: 'error', text: 'context-prune: apply needs the revision token printed by the preview.' }
+      }
+      // Stale preview wins over selection complaints: the user must re-preview anyway.
+      if (revision !== plan.revision) {
+        return {
+          kind: 'success',
+          text: `conflict: the surface changed since the preview (${revision} → ${plan.revision}).\nRe-run /context-prune and confirm again; nothing was written.`,
+        }
+      }
+      const selection = resolveSelection(plan, rest.slice(1).join(' '))
+      if (selection.unknown.length > 0) {
+        return { kind: 'error', text: `context-prune: no such candidate: ${selection.unknown.join(', ')}` }
+      }
+      if (selection.blocked.length > 0) {
+        const detail = selection.blocked.map((item) => `#${item.index} (${item.state})`).join(', ')
+        return { kind: 'error', text: `context-prune: cannot prune ${detail}.` }
+      }
+      if (selection.ordinals.length === 0) {
+        return { kind: 'error', text: 'context-prune: the selection is empty; nothing to apply.' }
+      }
+
+      const seqs = selection.ordinals.map((ordinal) => plan.candidates.find((candidate) => candidate.index === ordinal)!.seq)
+      const result = pruner.pruneSession(session as never, { revision, seqs, force })
+      return { kind: 'success', text: formatResult(result, revision) }
+    },
+  }
+}

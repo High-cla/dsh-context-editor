@@ -12,6 +12,9 @@
 - [安全边界与数据一致性](docs/04-safety-and-consistency.md)
 - [实施计划、测试与验收](docs/05-implementation-and-tests.md)
 - [参考项目与取舍](docs/REFERENCES.md)
+- [M0 运行时勘察报告](docs/06-runtime-recon.md)（实测证据，DSH 0.2.2-rc.5）
+- [交接说明](docs/07-handoff.md)（换会话起点）
+- [ADR 0001：Live Compact 归属](docs/adr/0001-compaction-ownership.md)
 
 ## 核心决策
 

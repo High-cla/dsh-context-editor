@@ -1,0 +1,35 @@
+{
+  "name": "dsh-context-editor",
+  "version": "0.0.0-m0",
+  "private": true,
+  "type": "module",
+  "description": "Cache-prefix-aware context pruning for DeepSeek Harness (M0/M1 skeleton)",
+  "main": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./pruner": "./src/pruner.ts"
+  },
+  "scripts": {
+    "smoke:m1": "node scripts/m1-smoke.mts",
+    "probe:replace": "node scripts/m3-replace-probe.mts",
+    "test:m2": "node scripts/m2-admission-test.mts",
+    "test:m3": "node scripts/m3-pruner-test.mts",
+    "test": "node scripts/check-all.mts"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "~4.1.0",
+    "@deepseek-ai/dsh-compaction": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-llm": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-session": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-token-meter": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-tools": "0.2.2-rc.5"
+  }
+}

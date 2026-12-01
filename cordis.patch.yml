@@ -1,0 +1,21 @@
+# dsh-context-editor — bundle patch
+#
+# Installed into a profile through package.json "dsh.bundle.patch".
+# Load with: dsh plugin --profile <name> add <path-or-package>
+#
+# The plugin is a plain cordis plugin (export function apply + inject).
+- insert:
+    - id: context-editor
+      name: dsh-context-editor
+      config:
+        # M2 — bound tool results before they enter the surface.
+        admission:
+          enabled: true
+          thresholdChars: 8192
+          headChars: 4096
+          tailChars: 1024
+          # Per-tool overrides. Search output is cheap to re-read, so it is
+          # bounded more aggressively than build/test logs.
+          toolBudgets:
+            grep: { thresholdChars: 4096, headChars: 2048, tailChars: 512 }
+            read: { thresholdChars: 24576, headChars: 16384, tailChars: 2048 }
