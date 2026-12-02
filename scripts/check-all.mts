@@ -10,6 +10,8 @@ const scripts = [
   'scripts/cut-store-test.mts',
   // Command contract: record a cut, prove zero log writes, refuse clearly.
   'scripts/turn-cut-command-test.mts',
+  // Status diagnostics: read-only, explicit states, memory-vs-disk consistency.
+  'scripts/turn-cut-status-test.mts',
   // Idle gate: busy, queued input, missing atomic claim, concurrent claim.
   'scripts/turn-cut-gate-test.mts',
   // Format invariants: why the cut cannot be written into the Session log.

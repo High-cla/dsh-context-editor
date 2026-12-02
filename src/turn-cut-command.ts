@@ -161,6 +161,60 @@ function billionLine(probe: BillionProbe | undefined): string | undefined {
 }
 
 /**
+ * Read-only diagnostic for one Session: live filter, stored cut, and whether they agree.
+ * @param deps - host services (the file and restore log are read, never written).
+ * @param session - the invoking Session.
+ * @param sessionId - Session identity.
+ * @param registry - the filter owner.
+ * @returns the report, one fact per line, without message text or id lists.
+ */
+function statusText(deps: CutCommandDeps, session: CutSurface, sessionId: string, registry: CutFilterRegistry, store: CutStore): string {
+  const lines: string[] = []
+  const live = registry.get(session)
+  if (live === undefined) {
+    lines.push('filter: not installed on this Session (no request filter is active)')
+  } else {
+    lines.push('filter: installed · boundary ' + live.afterMessageId
+      + ' · dropping ' + num(live.droppedIds.length) + ' recorded id(s)')
+    const stats = live.stats
+    lines.push('request stats: ' + num(stats.applications) + ' application(s) · last kept ' + num(stats.lastKept)
+      + ' · last dropped ' + num(stats.lastDropped) + ' · last missing ' + num(stats.lastMissing)
+      + ' · fully stale ' + num(stats.staleReads) + ' · partially stale ' + num(stats.partialStaleReads))
+  }
+  const status = store.load(deps.cutFile())
+  const stored = status.kind === 'missing' || status.kind === 'valid' ? status.cuts[sessionId] : undefined
+  if (status.kind === 'missing' || status.kind === 'valid') {
+    lines.push('stored state: ' + status.kind + ' · ' + deps.cutFile())
+  } else {
+    lines.push('stored state: ' + status.kind + ' · ' + deps.cutFile() + ' — ' + status.reason)
+  }
+  if (stored === undefined) {
+    lines.push('stored cut: none for this Session')
+  } else {
+    lines.push('stored cut: boundary ' + stored.afterMessageId + ' · dropping ' + num(stored.droppedIds.length)
+      + ' recorded id(s) · recorded at ' + (stored.createdAt === '' ? 'unknown' : stored.createdAt))
+  }
+  if (status.kind !== 'missing' && status.kind !== 'valid') {
+    lines.push('consistency: not comparable — the cut-point file is ' + status.kind)
+  } else if (live === undefined && stored === undefined) {
+    lines.push('consistency: nothing is set for this Session')
+  } else if (live === undefined) {
+    lines.push('consistency: stored only — the file has a cut and no filter is installed yet (installed on the next request, or run truncate again)')
+  } else if (stored === undefined) {
+    lines.push('consistency: mismatch — a live filter exists but the file records no cut for this Session')
+  } else if (live.afterMessageId !== stored.afterMessageId) {
+    lines.push('consistency: mismatch — boundary differs (live ' + live.afterMessageId + ' · stored ' + stored.afterMessageId + ')')
+  } else if (live.droppedIds.join('\u0000') !== stored.droppedIds.join('\u0000')) {
+    lines.push('consistency: mismatch — the recorded id sets differ (' + num(live.droppedIds.length) + ' live · ' + num(stored.droppedIds.length) + ' stored)')
+  } else {
+    lines.push('consistency: consistent — the live filter matches the stored cut')
+  }
+  const failure = deps.restoreLog?.failure(sessionId)
+  if (failure !== undefined) lines.push('last restore failure: ' + failure)
+  lines.push('status is read-only: nothing was installed, repaired or written')
+  return lines.join('\n')
+}
+/**
  * Build the command definition.
  * @param deps - host services.
  */
@@ -188,6 +242,11 @@ export function createCutCommand(deps: CutCommandDeps): {
       const registry = deps.registry ?? defaultFilterRegistry
       const store = deps.store ?? defaultStore
 
+      if (verb === 'status') {
+        // Read-only: no gate, no install, no repair, no write.
+        return { kind: 'success', text: statusText(deps, session, sessionId, registry, store) }
+      }
+
       if (verb === 'clear') {
         // clear mutates the same two states as a cut, so it takes the same gate:
         // changing the filter while a turn is running is exactly the race the gate exists for.
@@ -211,6 +270,7 @@ export function createCutCommand(deps: CutCommandDeps): {
               restoreFilter(registry, session, previous)
               return failure('could not clear ' + deps.cutFile() + '; the live filter was restored so this Session keeps its previous state: ' + reasonOf(error))
             }
+            deps.restoreLog?.forget(sessionId)
             return { kind: 'success', text: 'cut cleared for this Session; later requests carry the full model-visible history again' }
           }) as CommandResult
         } catch (error) {
@@ -218,7 +278,7 @@ export function createCutCommand(deps: CutCommandDeps): {
         }
       }
       if (verb !== 'truncate-message' || argument === '') {
-        return failure('usage: /context-prune truncate-message <assistantMessageId> | /context-prune clear')
+        return failure('usage: /context-prune truncate-message <assistantMessageId> | /context-prune clear | /context-prune status')
       }
 
       try {
@@ -274,6 +334,7 @@ export function createCutCommand(deps: CutCommandDeps): {
             restoreFilter(registry, session, previous)
             return failure('could not persist the cut point at ' + deps.cutFile() + '; the live filter was rolled back so this Session keeps its previous state: ' + reasonOf(error))
           }
+          deps.restoreLog?.forget(sessionId)
           const lines = [
             'cut point set after ' + (cut.turn === undefined ? 'the message' : 'turn ' + String(cut.turn)) + ' · boundary message ' + argument,
             'kept ' + num(kept.length) + ' model-visible message(s) · approximately ' + num(keptChars) + ' characters (~' + num(tokensFromChars(keptChars)) + ' tokens, estimated)',
