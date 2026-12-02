@@ -2,7 +2,7 @@
 
 面向 DeepSeek Harness（DSH）的单一 Session 请求侧上下文截断插件。
 
-当前版本：`0.3.0-rc.3`（package 仍为 private）。当前能力与运行边界以本文、[实施现状与测试](docs/05-implementation-and-tests.md)、[手动截断语义](docs/09-manual-prune-button.md) 和 [发布验收](docs/11-release-acceptance.md) 为准；未来分阶段工作见[后续开发路线图](docs/12-follow-up-development-roadmap.md)。
+当前版本：`0.3.0-rc.3`（package 仍为 private）。当前能力与运行边界以本文、[实施现状与测试](docs/05-implementation-and-tests.md)、[手动截断语义](docs/09-manual-prune-button.md) 和 [发布验收](docs/11-release-acceptance.md) 为准。
 
 ## 当前能力
 
@@ -51,7 +51,7 @@ Cut point 按 Session ID 持久化在 `$DSH_HOME/context-editor/cuts.json`，并
 
 ## 验证
 
-`node scripts/check-all.mts` 执行 14 套自动检查：cut filter、filter registry、cut point、receipt、cut store、command、status、真实 Session 请求路径、idle gate、V4 format invariants、wiring、Bili probe、token estimate、cache cost model、release acceptance。`node scripts/release-acceptance.mts` 单独给出只读的发布矩阵（PASS/FAIL/MANUAL/INFO）。
+`node scripts/check-all.mts` 执行 15 套自动检查：cut filter、filter registry、cut point、receipt、cut store、command、status、真实 Session 请求路径、idle gate、V4 format invariants、wiring、Bili probe、token estimate、cache cost model、release acceptance。测试清单和覆盖范围见 [实施现状与测试](docs/05-implementation-and-tests.md)。`node scripts/release-acceptance.mts` 单独给出只读的发布矩阵（PASS/FAIL/MANUAL/INFO）。
 
 旧版本日志写入实现可能留下两类历史损坏。仅对确认受影响的日志，才使用以下工具；默认 dry-run，`--apply` 会修改日志并保留备份：
 
@@ -65,4 +65,3 @@ node scripts/session-log-repair.mts <session.v4.jsonl.zstd> [--apply]
 - [实施现状与测试](docs/05-implementation-and-tests.md)
 - [手动截断语义与 V4 格式限制](docs/09-manual-prune-button.md)
 - [发布与运行验收](docs/11-release-acceptance.md)
-- [后续开发路线图](docs/12-follow-up-development-roadmap.md)

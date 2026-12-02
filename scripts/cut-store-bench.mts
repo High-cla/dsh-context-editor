@@ -5,7 +5,7 @@
 // The point is a capacity decision, not a micro-optimization: the command path loads a
 // snapshot once and passes it to saveCut, so the benchmark measures that path as well as
 // the store's own read-modify-write, and records the machine it ran on
-// (docs/12-follow-up-development-roadmap.md, P2-C).
+// (docs/05-implementation-and-tests.md, cut point storage section).
 import assert from 'node:assert/strict'
 import { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { arch, cpus, platform, release, tmpdir } from 'node:os'

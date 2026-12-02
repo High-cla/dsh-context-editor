@@ -10,7 +10,7 @@
  * `TokenMeter.measure(session)` is deliberately NOT used: it measures the Session's
  * durable replay surface, while this plugin only changes `deriveMessages()` results.
  * Measuring the log would report a total the provider never receives
- * (docs/12-follow-up-development-roadmap.md, P2-A).
+ * (see docs/05-implementation-and-tests.md, token estimate section).
  */
 import { measureContent } from '../surface.ts'
 

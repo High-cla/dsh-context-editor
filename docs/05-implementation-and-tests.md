@@ -1,6 +1,6 @@
 # 05. 实施现状与测试
 
-> 更新：2026-12-02（DSH `0.2.2-rc.5`）。本文只描述**当前分支实际存在**的能力；发布门槛见 [11-release-acceptance.md](11-release-acceptance.md)，语义与格式证据见 [09-manual-prune-button.md](09-manual-prune-button.md)，分阶段计划见 [12-follow-up-development-roadmap.md](12-follow-up-development-roadmap.md)。
+> 更新：2026-12-02（DSH `0.2.2-rc.5`）。本文只描述**当前分支实际存在**的能力；发布门槛见 [11-release-acceptance.md](11-release-acceptance.md)，语义与格式证据见 [09-manual-prune-button.md](09-manual-prune-button.md)。
 
 ## 1. 当前代码结构
 
@@ -79,7 +79,7 @@ src/
 
 ## 4. 命令（`src/turn-cut-command.ts`，选择在 `cut-point.ts`，文案在 `receipt.ts`）
 
-解析规则（`parseCommandInput`，P2-B）：空输入 / 未知子命令 / `clear` 或 `status` 带多余参数 / `truncate-message` 少参数或多于一个参数，全部返回 usage 并附具体原因；不做模糊匹配、不猜 id。
+解析规则（`parseCommandInput`）：空输入 / 未知子命令 / `clear` 或 `status` 带多余参数 / `truncate-message` 少参数或多于一个参数，全部返回 usage 并附具体原因；不做模糊匹配、不猜 id。
 
 | 命令 | 行为 |
 |---|---|
@@ -107,7 +107,7 @@ src/
 
 回归：`scripts/turn-cut-gate-test.mts`（9 例）。理由：过滤器改变的是「下一次请求看到什么」，turn 跑到一半改它会让模型丢掉自己正在使用的中段上下文。
 
-## 6. 测试（`node scripts/check-all.mts`，14 套）
+## 6. 测试（`node scripts/check-all.mts`，15 套）
 
 | 脚本 | 覆盖 |
 |---|---|
@@ -123,6 +123,7 @@ src/
 | `scripts/format-invariant-test.mts` | V4 格式事实：花括号外替换被拒、合成 turn 撞号被拒、空 `system/message` 投影 `null` 而空 `user/message` 投影消息 |
 | `scripts/wiring-test.mts` | 真实 `dsh-app-boot` 按裸包名装载、命令注册与注销、依赖延迟到达、`unwrapExports` 保留 `inject`、`Config` 是 Schemastery schema 且填默认值 |
 | `scripts/billion-probe-test.mts` | bili 探测：proxy/native/absent/unknown、generation、坏 JSON |
+| `scripts/token-estimate-test.mts` | 宿主 meter / heuristic / mixed 来源标记；异常、负数与 NaN 的安全回退 |
 | `scripts/cost-model-test.mts` | warm/cold/unknown、部分覆盖、缓存读/写价差、clamp、confidence |
 | `scripts/release-acceptance.mts` | 只读发布检查：Node/DSH 版本、profile entry、第三方 owner、无 admission、无 fork、日志保持关闭、**request seam 仍在**、文档与脚本齐全 |
 
@@ -130,7 +131,7 @@ src/
 
 ## 7. 集成验收
 
-历史真机验收记录（2026-12-01，原记录位于已归档清理的 handoff scratchpad）：按钮位置、Session 身份不变、无 fork/无导航、裁剪后模型看不到被丢弃的消息、GUI 文字仍在、重载后会话可加载。该记录不是当前版本的自动回归结果，升级 DSH 后仍须重做隔离 canary。
+历史人工验收记录（2026-12-01）：按钮位置、Session 身份不变、无 fork/无导航、裁剪后模型看不到被丢弃的消息、GUI 文字仍在、重载后会话可加载。该历史记录不是当前版本的自动回归结果，升级 DSH 后仍须按 docs/11 的步骤重做隔离 canary。
 
 仍为人工项（`scripts/release-acceptance.mts` 标 MANUAL）：
 
