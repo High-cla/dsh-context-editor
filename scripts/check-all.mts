@@ -4,6 +4,8 @@ import { spawnSync } from 'node:child_process'
 const scripts = [
   // Request-side filter: boundary semantics, statuses, install/restore.
   'scripts/cut-filter-test.mts',
+  // Filter lifecycle: one owner, exact restore, no stacked wrappers.
+  'scripts/filter-registry-test.mts',
   // Cut-point store: per-Session round trip, tolerant reads, default location.
   'scripts/cut-store-test.mts',
   // Command contract: record a cut, prove zero log writes, refuse clearly.

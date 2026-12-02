@@ -3,7 +3,7 @@
  *
  * One Assistant action, one command, one request-side filter. Clicking never writes
  * the Session log: the cut is a recorded boundary plus a per-Session filter over
- * \`deriveMessages()\`, so every later provider request carries the kept prefix and
+ * `deriveMessages()`, so every later provider request carries the kept prefix and
  * the append-only transcript stays intact (docs/09-manual-prune-button.md).
  *
  * Everything this plugin used to own — admission, pruner ownership, provider
@@ -14,9 +14,11 @@ import type { Context } from '@deepseek-ai/cordis'
 import { CUT_COMMAND, createCutCommand } from './turn-cut-command.ts'
 import type { CutSurface } from './turn-cut-command.ts'
 import { runIdleWriteGate } from './turn-cut-gate.ts'
-import { installCutFilter, cutFilterState } from './cut-filter.ts'
+import { createFilterRegistry } from './cut-filter.ts'
+import type { CutFilterRegistry } from './cut-filter.ts'
 import { defaultCutFile, readCut } from './cut-store.ts'
 import { probeBillionContext } from './adapters/billion-context.ts'
+import { createRestoreLog } from './restore-log.ts'
 
 /** Cordis plugin name. */
 export const name = 'context-editor'
@@ -40,7 +42,6 @@ export const Config = Schema.object({
       cacheReadPerMTok: Schema.number(),
       cacheWritePerMTok: Schema.number(),
     }),
-    cacheTtlMs: Schema.number(),
   }),
 })
 
@@ -55,46 +56,84 @@ function sessionIdOf(session: unknown): string | undefined {
   return typeof header === 'string' && header.trim() !== '' ? header : undefined
 }
 
+/** Host logger, when the composed context exposes one. */
+interface HostLogger {
+  readonly warn?: (message: string) => void
+  readonly debug?: (message: string) => void
+}
+
 /**
  * Re-install a stored cut on a Session that was reopened after a restart.
  * @param session - agent Session, when the agent has one.
  * @param cutFile - cut-point file.
+ * @param registry - the plugin's filter registry.
+ * @param noteFailure - records a refused restore so /context-prune status can show it.
  */
-function reapplyStoredCut(session: unknown, cutFile: string): void {
+function reapplyStoredCut(
+  session: unknown,
+  cutFile: string,
+  registry: CutFilterRegistry,
+  noteFailure: (sessionId: string, reason: string) => void,
+): void {
   if (session === null || typeof session !== 'object') return
-  if (cutFilterState(session) !== undefined) return
+  if (registry.get(session) !== undefined) return
   const sessionId = sessionIdOf(session)
   if (sessionId === undefined) return
-  const cut = readCut(cutFile, sessionId)
+  let cut
+  try {
+    cut = readCut(cutFile, sessionId)
+  } catch (error) {
+    // A damaged or unreadable file is reported, never treated as 'no cut point'.
+    noteFailure(sessionId, error instanceof Error ? error.message : String(error))
+    return
+  }
   if (cut === undefined) return
   try {
-    installCutFilter(session, { afterMessageId: cut.afterMessageId, droppedIds: cut.droppedIds })
-  } catch {
+    registry.install(session, { afterMessageId: cut.afterMessageId, droppedIds: cut.droppedIds })
+  } catch (error) {
     // A Session without deriveMessages() cannot carry the filter; the click path reports it.
+    noteFailure(sessionId, error instanceof Error ? error.message : String(error))
   }
 }
 
 /**
- * Install the plugin: one command and one restored-state hook.
+ * Install the plugin: one command, one restored-state hook, one filter owner.
  * @param ctx - composed plugin context.
  * @param config - user configuration from the profile patch.
  */
 export function apply(ctx: Context, config: Partial<Config> = {}): void {
   const requestedCutFile = typeof config.cutFile === 'string' ? config.cutFile.trim() : ''
   const cutFile = requestedCutFile === '' ? defaultCutFile() : requestedCutFile
+  const registry = createFilterRegistry()
+  const log = createRestoreLog()
+  const logger = (ctx as { logger?: HostLogger }).logger
+
+  // The plugin owns every wrapper it installs: unload and HMR reload must leave none behind.
+  ctx.effect(() => () => {
+    const removed = registry.disposeAll()
+    if (removed > 0) logger?.debug?.('context-editor: disposed ' + String(removed) + ' request filter(s) on unload')
+  }, 'context-editor: dispose request filters')
+
   ctx.effect(function* registerCutCommand() {
     yield ctx.commands.register(createCutCommand({
       // Status, queued input, then the atomically-claimed idle phase (src/turn-cut-gate.ts).
       runIdleWrite: (target: unknown, task: (signal: AbortSignal) => Promise<unknown>) => runIdleWriteGate(target, task),
       cutFile: () => cutFile,
+      registry,
+      restoreLog: log,
       billionProbe: (session) => probeBillionContext({ sessionId: sessionIdOf(session) }),
       ...(config.cache === undefined ? {} : { cache: config.cache }),
     }))
-  }, 'context-editor: /' + CUT_COMMAND + ' truncate-message')
+  }, 'context-editor: /' + CUT_COMMAND + ' truncate-message | clear | status')
 
   ctx.effect(function restoreStoredCuts() {
     const dispose = ctx.on('agent/pre-step', async ({ agent }: { agent?: { session?: CutSurface } }, next?: () => Promise<unknown>) => {
-      if (agent?.session !== undefined) reapplyStoredCut(agent.session, cutFile)
+      if (agent?.session !== undefined) {
+        reapplyStoredCut(agent.session, cutFile, registry, (sessionId, reason) => {
+          log.noteFailure(sessionId, reason)
+          logger?.warn?.('context-editor: could not restore the cut point of Session ' + sessionId + ': ' + reason)
+        })
+      }
       return typeof next === 'function' ? await next() : undefined
     })
     return () => { if (typeof dispose === 'function') dispose() }

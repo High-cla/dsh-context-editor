@@ -9,8 +9,9 @@
 import type { CommandInvocation, CommandResult } from '@deepseek-ai/dsh-commands'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import { measureContent } from './surface.ts'
-import { cutFilterState, installCutFilter, removeCutFilter } from './cut-filter.ts'
-import type { MessageLike } from './cut-filter.ts'
+import { defaultFilterRegistry } from './cut-filter.ts'
+import type { CutFilterRegistry, MessageLike } from './cut-filter.ts'
+import type { RestoreLog } from './restore-log.ts'
 import { clearCut, readCut, saveCut } from './cut-store.ts'
 import type { CutPoint } from './cut-store.ts'
 import { estimateCutCost } from './cache/cost-model.ts'
@@ -37,6 +38,10 @@ export interface CutCommandDeps {
   runIdleWrite: (agent: unknown, task: (signal: AbortSignal) => Promise<unknown>) => Promise<unknown>
   /** Cut-point file for this profile. */
   cutFile: () => string
+  /** The plugin's filter owner; omitted only by tests that drive the module registry. */
+  registry?: CutFilterRegistry
+  /** Last restore failure per Session, read by the status verb. */
+  restoreLog?: RestoreLog
   /** Optional price table; without it the cut is reported as unpriced. */
   cache?: { readonly prices?: ProviderPrices; readonly cacheTtlMs?: number }
   /** Read-only provider-ownership probe, informational only. */
@@ -48,12 +53,12 @@ export interface CutCommandDeps {
 }
 
 /** Restore the filter state that was live before a rolled-back write. */
-function restoreFilter(session: CutSurface, previous: CutPoint | undefined): void {
+function restoreFilter(registry: CutFilterRegistry, session: CutSurface, previous: CutPoint | undefined): void {
   if (previous === undefined) {
-    removeCutFilter(session)
+    registry.remove(session)
     return
   }
-  installCutFilter(session, { afterMessageId: previous.afterMessageId, droppedIds: previous.droppedIds })
+  registry.install(session, { afterMessageId: previous.afterMessageId, droppedIds: previous.droppedIds })
 }
 
 /** Text of a refusal or a failed write. */
@@ -166,6 +171,7 @@ export function createCutCommand(deps: CutCommandDeps): {
       }
       const sessionId = typeof session.id === 'string' && session.id !== '' ? session.id : session.header?.id
       if (sessionId === undefined) return failure('this Session exposes no id; refusing so a cut point cannot leak into another Session.')
+      const registry = deps.registry ?? defaultFilterRegistry
 
       if (verb === 'clear') {
         // clear mutates the same two states as a cut, so it takes the same gate:
@@ -173,14 +179,14 @@ export function createCutCommand(deps: CutCommandDeps): {
         try {
           return await deps.runIdleWrite(agent, async (): Promise<CommandResult> => {
             const previous = readCut(deps.cutFile(), sessionId)
-            if (previous === undefined && cutFilterState(session) === undefined) {
+            if (previous === undefined && registry.get(session) === undefined) {
               return failure('no cut point is set for this Session; nothing was changed.')
             }
-            removeCutFilter(session)
+            registry.remove(session)
             try {
               clearCut(deps.cutFile(), sessionId)
             } catch (error) {
-              restoreFilter(session, previous)
+              restoreFilter(registry, session, previous)
               return failure('could not clear ' + deps.cutFile() + '; the live filter was restored so this Session keeps its previous state: ' + reasonOf(error))
             }
             return { kind: 'success', text: 'cut cleared for this Session; later requests carry the full model-visible history again' }
@@ -227,17 +233,17 @@ export function createCutCommand(deps: CutCommandDeps): {
           // reached the disk without a live filter would silently stop applying. Both
           // writes are rolled back to the previous state when the later one fails.
           const previous = readCut(deps.cutFile(), sessionId)
-          installCutFilter(session, { afterMessageId: argument, droppedIds })
+          registry.install(session, { afterMessageId: argument, droppedIds })
           const probe = session.deriveMessages() as readonly MessageLike[]
           if (probe.length !== kept.length) {
-            restoreFilter(session, previous)
+            restoreFilter(registry, session, previous)
             return failure('the request filter did not take effect ('
               + String(probe.length) + ' message(s) instead of ' + String(kept.length) + '); nothing was changed.')
           }
           try {
             saveCut(deps.cutFile(), sessionId, cut)
           } catch (error) {
-            restoreFilter(session, previous)
+            restoreFilter(registry, session, previous)
             return failure('could not persist the cut point at ' + deps.cutFile() + '; the live filter was rolled back so this Session keeps its previous state: ' + reasonOf(error))
           }
           const lines = [
