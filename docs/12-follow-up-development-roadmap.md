@@ -242,22 +242,22 @@ Context7 查询到 DSH 文档中的 `ctx.tokenMeter` API：
 
 **计划工作**
 
-- [ ] 首先为当前过滤前后的具体 Message 集合做对照实验，确定 Token Meter API 在目标版本能否准确代表被包装后的请求消息。
-- [ ] 如使用 `estimateMessage()`，明确它是 heuristic，不是实际 provider usage。
-- [ ] 如尝试 `measure(session)`，证明测量结果与实际 request builder 输入一致；否则不要用于 cut 后总量或节省量展示。
-- [ ] 若注入 `tokenMeter` service，确认目标 DSH service 名称、peer dependency、profile 可用性和 wiring test，并更新 `inject`。
-- [ ] 区分 kept prefix 的重新计价、removed suffix 不再发送的量、缓存命中状态未知的影响。
-- [ ] 没有 cache coverage / provider usage 证据时，显示 unknown / estimated，不宣称实际节省。
-- [ ] 重新评估 `cache.cacheTtlMs`：当前代码没有消费它。要么删除尚未实现的配置；要么先定义并测试 TTL、价格版本、provider cache tier 的语义，再实现。不得只为了保留配置而声称支持 TTL。
-- [ ] 检查 `cacheLine()` 当前固定使用 `cacheState: 'unknown'` 的限制，并在产品输出上如实标注。
+- [x] 首先为当前过滤前后的具体 Message 集合做对照实验，确定 Token Meter API 在目标版本能否准确代表被包装后的请求消息。结论：逐条 `estimateMessage()` 可用；`measure(session)` 量的是 durable surface，与 `deriveMessages()` 过滤后的请求集合不同，**不使用**（`scripts/token-estimate-test.mts` 第 4 节）。
+- [x] 如使用 `estimateMessage()`，明确它是 heuristic，不是实际 provider usage（回执标 `estimated by the host token meter` / `estimated · host token meter + characters/4 for the rest` / `estimated · characters/4`）。
+- [x] 如尝试 `measure(session)`，证明测量结果与实际 request builder 输入一致；否则不要用于 cut 后总量或节省量展示。**判定不一致，故不使用**（`docs/05` §4 token 估算小节记录理由）。
+- [x] 若注入 `tokenMeter` service，确认目标 DSH service 名称、peer dependency、profile 可用性和 wiring test，并更新 `inject`。实现选择**可选读取**（`optionalService(ctx, 'tokenMeter')`，缺失即退 `characters/4`），因此 `inject` 仍只有 `commands`，profile 不提供该服务也能工作；wiring test 覆盖 `Config` 与命令注册。
+- [x] 区分 kept prefix 的重新计价、removed suffix 不再发送的量、缓存命中状态未知的影响。
+- [x] 没有 cache coverage / provider usage 证据时，显示 unknown / estimated，不宣称实际节省。
+- [x] 重新评估 `cache.cacheTtlMs`：当前代码没有消费它。要么删除尚未实现的配置；要么先定义并测试 TTL、价格版本、provider cache tier 的语义，再实现。不得只为了保留配置而声称支持 TTL。
+- [x] 检查 `cacheLine()` 当前固定使用 `cacheState: 'unknown'` 的限制，并在产品输出上如实标注。
 
 **验收**
 
-- [ ] 单元测试验证 kept / dropped 两组消息分别估算。
-- [ ] 测量结果与真实请求消息不一致时明确拒绝把它用作请求总量。
-- [ ] `baseline.kind = usage` 与 `estimated` 的含义正确呈现。
-- [ ] 无价格表、无 cache coverage、无 usage anchor 时均输出不夸大的结果。
-- [ ] 配置 schema、README、示例 profile 与实际读取逻辑一致。
+- [x] 单元测试验证 kept / dropped 两组消息分别估算。
+- [x] 测量结果与真实请求消息不一致时明确拒绝把它用作请求总量。
+- [x] `baseline.kind = usage` 与 `estimated` 的含义正确呈现。（`measure()` 不使用，因此不输出 `baseline`；`estimateMessage()` 的结果一律标 estimated。）
+- [x] 无价格表、无 cache coverage、无 usage anchor 时均输出不夸大的结果。
+- [x] 配置 schema、README、示例 profile 与实际读取逻辑一致。
 
 ### P2-B — 命令职责拆分与类型收窄
 
@@ -265,23 +265,23 @@ Context7 查询到 DSH 文档中的 `ctx.tokenMeter` API：
 
 **计划工作**
 
-- [ ] 只在职责可独立测试时，把 `turn-cut-command.ts` 中的纯逻辑抽到 `cut-point.ts`、`receipt.ts` 等模块。
-- [ ] 让命令 handler 保留 orchestration：gate、取消息、验证、应用 filter、持久化、返回结果。
-- [ ] 修复 `turnOfMessage(session, argument)` 在同一表达式中重复调用的问题：计算一次并复用。
-- [ ] 审查 `CutSurface` 的 `data?: any`、`eventAt(): any`、`deriveEventMessage(): any`，在宿主边界使用 `unknown`、最小接口和 runtime guard。
-- [ ] 审查 `as` / `as unknown as`，不为降低计数而牺牲可读性；只在可信宿主边界保留必要断言。
-- [ ] 将 catch 分为预期的可容错路径和真正故障；恢复阶段的静默 catch 应转为结构化诊断。
-- [ ] 为 `version: 1`、默认 ID 长度、最小长度等重复值使用命名常量。
-- [ ] 为 slash command 参数解析添加明确语法、参数数量校验和错误文本；避免简单 split 造成歧义。
-- [ ] 数字格式化保持确定性，考虑输出区域设置；测试不依赖机器 locale。
-- [ ] 继续保持 receipt 不包含消息正文、完整 dropped ID 列表或敏感数据。
+- [x] 只在职责可独立测试时，把 `turn-cut-command.ts` 中的纯逻辑抽到 `cut-point.ts`、`receipt.ts` 等模块（提交 88f42ef）。
+- [x] 让命令 handler 保留 orchestration：gate、取消息、验证、应用 filter、持久化、返回结果。
+- [x] 修复 `turnOfMessage(session, argument)` 在同一表达式中重复调用的问题：计算一次并复用（现在只在 `selectCut` 内调用一次）。
+- [x] 审查 `CutSurface` 的 `data?: any`、`eventAt(): any`、`deriveEventMessage(): any`，在宿主边界使用 `unknown`、最小接口和 runtime guard（`asCutSurface`、`asMessage`、`messageIdOf`、`deriveHistory`）。
+- [x] 审查 `as` / `as unknown as`，不为降低计数而牺牲可读性；只在可信宿主边界保留必要断言（`src/` 现无 `as any` / `as unknown as`；剩余断言集中在类型收窄的边界函数里）。
+- [x] 将 catch 分为预期的可容错路径和真正故障；恢复阶段的静默 catch 应转为结构化诊断（`deriveHistory` 把派生失败转成可见原因，`turnOfMessage` 的投影容错只牺牲 turn 号并注明原因，命令层错误一律带 `reasonOf`）。
+- [x] 为 `version: 1`、默认 ID 长度、最小长度等重复值使用命名常量（`CUT_FILE_VERSION`、`MIN_MESSAGE_ID_LENGTH`、`DEFAULT_OPERATION_LENGTH`、`MIN_OPERATION_LENGTH`）。
+- [x] 为 slash command 参数解析添加明确语法、参数数量校验和错误文本；避免简单 split 造成歧义（`parseCommandInput` + `COMMAND_USAGE`）。
+- [x] 数字格式化保持确定性，考虑输出区域设置；测试不依赖机器 locale（`formatCount` 自实现千分位，不用 `toLocaleString`）。
+- [x] 继续保持 receipt 不包含消息正文、完整 dropped ID 列表或敏感数据（`scripts/receipt-test.mts` 第 4 节断言正文与被丢 id 都不出现）。
 
 **验收**
 
-- [ ] 行为回归测试在重构前后保持一致。
-- [ ] 纯模块有独立单元测试，handler 不承载重复的纯逻辑。
-- [ ] 类型检查不依赖无边界的 `any` 数据传播。
-- [ ] 错误路径可诊断但不泄漏消息内容。
+- [x] 行为回归测试在重构前后保持一致（重构前后 `check-all` 均全绿，旧断言未改语义）。
+- [x] 纯模块有独立单元测试，handler 不承载重复的纯逻辑（`scripts/cut-point-test.mts`、`scripts/receipt-test.mts`）。
+- [x] 类型检查不依赖无边界的 `any` 数据传播。
+- [x] 错误路径可诊断但不泄漏消息内容。
 
 ### P2-C — 状态文件读写与性能测量
 
@@ -291,30 +291,30 @@ Context7 查询到 DSH 文档中的 `ctx.tokenMeter` API：
 
 **计划工作**
 
-- [ ] 避免 command 预读后，store 的 `saveCut()` 又重复读取整份文件；通过显式 snapshot / transaction 或 store API 一次性完成。
-- [ ] 评估 `clearCut()` 和 `saveCut()` 的原子写入、锁和并发行为。
-- [ ] 明确哪些 Session cut 可以清理。只有存在可靠 Session 存续性证据时才能清除孤儿记录，不能仅因 Session 长期不活跃就删掉用户状态。
-- [ ] 建立 100、500、2,000、5,000 个 Session 的代表性状态文件基准。
-- [ ] 测量完整 read → parse → validate → mutate → stringify → write → rename 的耗时、峰值内存和失败恢复。
-- [ ] 只有真实目标环境测量表明单文件已成为问题时，才设计按 Session 分片或其他存储方案。
-- [ ] 若提出分片，必须提供迁移、回滚、版本兼容、并发和备份策略。
+- [x] 避免 command 预读后，store 的 `saveCut()` 又重复读取整份文件；通过显式 snapshot / transaction 或 store API 一次性完成（`saveCut(file, id, cut, base)`）。
+- [x] 评估 `clearCut()` 和 `saveCut()` 的原子写入、锁和并发行为（`scripts/cut-store-test.mts` 13 节，含两进程并发与锁拒绝）。
+- [ ] 明确哪些 Session cut 可以清理。结论（2026-12-02）：**尚无可用的 Session 存续性证据，因此不实现孤儿清理**；不活跃不等于删除授权。
+- [x] 建立 100、500、2,000、5,000 个 Session 的代表性状态文件基准（`npm run bench:store`）。
+- [x] 测量完整 read → parse → validate → mutate → stringify → write → rename 的耗时、峰值内存和失败恢复（失败恢复由 store 测试固定；基准报告 heap Δ 作数量级参考）。
+- [x] 只有真实目标环境测量表明单文件已成为问题时，才设计按 Session 分片或其他存储方案。2026-12-02 实测（Node v24.15.0 / win32 10.0.22631 / 16 cpu）：5,000 Session 的 snapshot 写入 p95 10.430 ms、load p95 7.904 ms；**未成为问题，不分片**。
+- [ ] 若提出分片，必须提供迁移、回滚、版本兼容、并发和备份策略。（未提出分片。）
 
 **验收**
 
-- [ ] 基准可重复，记录 Node、OS、磁盘和数据规模。
-- [ ] 不以 parse-only 数据代表整个写入路径。
-- [ ] 无数据丢失、无无法恢复的临时文件、无不安全的孤儿清理。
-- [ ] 分片与否有数据依据，不预设 2,000 条等任意门槛。
+- [x] 基准可重复，记录 Node、OS、磁盘和数据规模（脚本打印 Node/平台/版本/架构/CPU 数/tmpdir；磁盘类型不由 Node 报告，记录为 tmpdir）。
+- [x] 不以 parse-only 数据代表整个写入路径。
+- [x] 无数据丢失、无无法恢复的临时文件、无不安全的孤儿清理（基准每次运行都断言 Session 数不变、目录里没有 staging/lock 残留）。
+- [x] 分片与否有数据依据，不预设 2,000 条等任意门槛。
 
 ### P2-D — 微优化清单（可延后）
 
 以下事项都不是当前正确性阻塞项：
 
-- [ ] 评估每次 `applyCut()` 创建 `Set(droppedIds)` 的成本；如值得优化，可在 selection 更新时构造一次 Set。
-- [ ] 保留两个 `deriveMessages()` 调用的意图：第一个取过滤前 baseline，第二个验证过滤后结果。除非新的测试证明更安全的等价方式，否则不要为了减少调用数而删除验证。
-- [ ] 不要把极小绝对耗时的微基准百分比当作优先级。
-- [ ] 不要仅凭 dropped 字符数估算真实 cache 节省；被移除后缀不再发送，但历史 provider cache 影响不能由字符数推出。
-- [ ] 只有 profiler 证明某路径值得优化时才增加缓存、memoization 或复杂数据结构。
+- [x] 评估每次 `applyCut()` 创建 `Set(droppedIds)` 的成本；如值得优化，可在 selection 更新时构造一次 Set。（安装时构建一次并复用，`cut-filter.ts:142`。）
+- [x] 保留两个 `deriveMessages()` 调用的意图：第一个取过滤前 baseline，第二个验证过滤后结果。除非新的测试证明更安全的等价方式，否则不要为了减少调用数而删除验证。（保持两次。）
+- [x] 不要把极小绝对耗时的微基准百分比当作优先级。
+- [x] 不要仅凭 dropped 字符数估算真实 cache 节省；被移除后缀不再发送，但历史 provider cache 影响不能由字符数推出。
+- [ ] 只有 profiler 证明某路径值得优化时才增加缓存、memoization 或复杂数据结构。（尚无 profiler 证据，故不加。）
 
 ## 6. P3：跨插件协议与未来能力（有前置条件）
 
@@ -422,15 +422,15 @@ Context7 查询到 DSH 文档中的 `ctx.tokenMeter` API：
 
 | 工作包 | 状态 | PR / commit | 验证记录 |
 |---|---|---|---|
-| P0-A Filter Registry / lifecycle cleanup | 未开始 | — | — |
-| P0-B Store version / damage / concurrency | 未开始 | — | — |
-| P1-A status / diagnostics | 未开始 | — | — |
-| P1-B real DSH request integration | 未开始 | — | — |
-| P1-C release / recovery docs | 未开始 | — | — |
-| P2-A Token Meter feasibility | 未开始 | — | — |
-| P2-B command refactor / type cleanup | 未开始 | — | — |
-| P2-C store performance | 未开始 | — | — |
-| P2-D micro-optimizations | 未开始 | — | — |
+| P0-A Filter Registry / lifecycle cleanup | 完成 | 861f988 | `scripts/filter-registry-test.mts`（10 节）+ `ctx.effect` teardown；`check-all` 全绿 |
+| P0-B Store version / damage / concurrency | 完成 | f1d849e | `scripts/cut-store-test.mts` 13 节（五种状态、锁、staging、两进程并发） |
+| P1-A status / diagnostics | 完成 | 51ae0cc | `scripts/turn-cut-status-test.mts` 7 节；status 只读 |
+| P1-B real DSH request integration | 完成（隔离 canary 仍为人工项） | 1110cf9 | `scripts/request-path-test.mts` 6 节 + release-acceptance `request seam` PASS |
+| P1-C release / recovery docs | 完成 | 571e291 | docs/05、docs/09、docs/11、README 同步；14 套测试清单 |
+| P2-A Token Meter feasibility | 完成 | 776e10a | `scripts/token-estimate-test.mts` 5 节；`measure(session)` 明确不用 |
+| P2-B command refactor / type cleanup | 完成 | 88f42ef | `scripts/cut-point-test.mts` + `scripts/receipt-test.mts`；`src/` 无 `as any` / `as unknown as` |
+| P2-C store performance | 完成（分片：无证据，不实现） | 61eb701 | `npm run bench:store`：5,000 Session 写入 p95 10.430 ms，无残留文件 |
+| P2-D micro-optimizations | 部分（Set 复用完成，其余按证据不做） | 88f42ef | 安装时构建一次 Set；两次 `deriveMessages()` 保留；无 profiler 证据不加缓存 |
 | P3-A Billion Context protocol | 等待外部协议 | — | — |
 | P3-B other plugin contracts | 等待外部协议 / 需求 | — | — |
 
