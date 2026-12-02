@@ -1,6 +1,6 @@
 {
   "name": "dsh-context-editor",
-  "version": "0.3.0-rc.2",
+  "version": "0.3.0-rc.3",
   "private": true,
   "type": "module",
   "description": "Cut the model-visible DSH context at a message boundary: request-side filter, the log stays untouched",
@@ -11,7 +11,8 @@
   },
   "scripts": {
     "test": "node scripts/check-all.mts",
-    "link:host": "node scripts/link-host-deps.mts"
+    "link:host": "node scripts/link-host-deps.mts",
+    "bench:store": "node scripts/cut-store-bench.mts"
   },
   "dsh": {
     "bundle": {

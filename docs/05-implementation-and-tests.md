@@ -65,7 +65,17 @@ src/
 - `readCut(file, sessionId)` 在损坏/未知版本/不可读时抛 `CutStoreError`（`code` = `invalid`/`unsupported-version`/`unreadable`/`locked`），命令与 `agent/pre-step` 都把它转成可见报告，而不是当成「没有 cut」。
 - 写入：`saveCut(file, sessionId, cut, base?)` / `clearCut(file, sessionId, base?)`。命令层先 `loadCuts` 取得快照，再把同一快照作为 `base` 传入，做到**一次读、一次改、一次写**；`base` 省略时 store 自己读并同样拒绝损坏状态。
 - 并发：每文件一把 `mkdir` 锁（`<file>.lock`，30s 视为废弃，超时 2s 可由 `DSH_CUT_LOCK_TIMEOUT_MS` 调整），staging 文件名含 `pid` + 随机串，`rename` 原子落地；失败时清理 staging 并保留原文件。
-- 状态文件仍是**单个 JSON**：完整 read→parse→validate→mutate→write 的基准由 `scripts/cut-store-bench.mts`（P2-C 交付）给出，只有目标环境实测证明成为问题时才考虑分片。
+- 状态文件仍是**单个 JSON**：`npm run bench:store`（`scripts/cut-store-bench.mts`）测量完整 read→parse→validate→mutate→stringify→write→rename 路径，记录 Node/OS/CPU/tmpdir 与迭代数，并断言不丢 Session、不留 staging/lock 文件。
+- 2026-12-02 基线（Node v24.15.0 · win32 10.0.22631 x64 · 16 cpu · 25 次/规模，p50 / p95，毫秒）：
+
+  | Session 数 | 文件 | load | save（snapshot 路径） | save（store 自读） | clear |
+  |---|---|---|---|---|---|
+  | 100 | 17.3 KiB | 0.172 / 0.479 | 0.565 / 3.384 | 0.787 / 1.191 | 0.720 |
+  | 500 | 88.7 KiB | 0.800 / 1.379 | 0.951 / 1.319 | 1.704 / 2.700 | 1.144 |
+  | 2,000 | 362.7 KiB | 3.098 / 4.494 | 4.396 / 6.255 | 7.058 / 9.671 | 4.098 |
+  | 5,000 | 916.4 KiB | 7.186 / 7.904 | 8.103 / 10.430 | 15.724 / 17.516 | 6.782 |
+
+  结论：显式 snapshot 让 5,000 个 Session 的写入 p95 约 10 ms（自读路径约 17.5 ms）。**没有分片证据，不提议分片**；只有目标环境实测越过人类可感知阈值（脚本用 100 ms 判定）时才重新讨论迁移、回滚与版本兼容。heap Δ 只作数量级参考。
 
 ## 4. 命令（`src/turn-cut-command.ts`，选择在 `cut-point.ts`，文案在 `receipt.ts`）
 
@@ -116,7 +126,7 @@ src/
 | `scripts/cost-model-test.mts` | warm/cold/unknown、部分覆盖、缓存读/写价差、clamp、confidence |
 | `scripts/release-acceptance.mts` | 只读发布检查：Node/DSH 版本、profile entry、第三方 owner、无 admission、无 fork、日志保持关闭、**request seam 仍在**、文档与脚本齐全 |
 
-不进 `check-all` 的运维脚本：`scripts/session-audit.mts` / `scripts/session-log-repair.mts`（旧日志写入实现的历史损坏审计与修复，默认 dry-run）；状态文件基准 `scripts/cut-store-bench.mts` 由 P2-C 交付。
+不进 `check-all` 的运维脚本：`scripts/session-audit.mts` / `scripts/session-log-repair.mts`（旧日志写入实现的历史损坏审计与修复，默认 dry-run）；状态文件基准 `scripts/cut-store-bench.mts`（`npm run bench:store`，不进 `check-all`）。
 
 ## 7. 集成验收
 
