@@ -22,6 +22,8 @@ const scripts = [
   'scripts/wiring-test.mts',
   // Billion Context probe: mode evidence only, never a mapping claim.
   'scripts/billion-probe-test.mts',
+  // Token estimates: provenance (meter vs characters/4) and hostile meters.
+  'scripts/token-estimate-test.mts',
   // Cache cost model: retained prefix priced apart from the removed suffix.
   'scripts/cost-model-test.mts',
   // Release matrix and profile wiring, read-only.

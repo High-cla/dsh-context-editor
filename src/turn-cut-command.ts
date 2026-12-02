@@ -7,8 +7,8 @@
  * for why an in-place log edit is impossible at idle time.
  */
 import type { CommandInvocation, CommandResult } from '@deepseek-ai/dsh-commands'
-import type { ContentBlock } from '@deepseek-ai/dsh-llm'
-import { measureContent } from './surface.ts'
+import { charsOfMessage, estimateTokens, tokenLabel } from './adapters/token-estimate.ts'
+import type { TokenMeterLike } from './adapters/token-estimate.ts'
 import { defaultFilterRegistry } from './cut-filter.ts'
 import type { CutFilterRegistry, MessageLike } from './cut-filter.ts'
 import type { RestoreLog } from './restore-log.ts'
@@ -44,6 +44,8 @@ export interface CutCommandDeps {
   restoreLog?: RestoreLog
   /** Cut-point persistence; tests inject a failing writer. */
   store?: CutStore
+  /** Host token meter, when the profile provides one; otherwise characters/4. */
+  tokenMeter?: TokenMeterLike
   /** Optional price table; without it the cut is reported as unpriced. */
   cache?: { readonly prices?: ProviderPrices; readonly cacheTtlMs?: number }
   /** Read-only provider-ownership probe, informational only. */
@@ -88,16 +90,8 @@ function num(value: number | undefined): string {
 /** Code points of one message list. */
 function charsOf(messages: readonly MessageLike[]): number {
   let total = 0
-  for (const message of messages) {
-    const content = (message as { content?: readonly ContentBlock[] }).content
-    if (Array.isArray(content)) total += measureContent(content)
-  }
+  for (const message of messages) total += charsOfMessage(message)
   return total
-}
-
-/** Rough provider-token estimate from characters; never presented as measured. */
-function tokensFromChars(chars: number): number {
-  return Math.round(chars / 4)
 }
 
 /** Turn that owns one model-visible message, when the log still resolves it. */
@@ -140,12 +134,12 @@ function failure(text: string): CommandResult {
 }
 
 /** Cost line; unpriced unless the profile supplies prices. */
-function cacheLine(deps: CutCommandDeps, keptChars: number, droppedChars: number): string {
+function cacheLine(deps: CutCommandDeps, keptTokens: number, droppedTokens: number): string {
   const prices = deps.cache?.prices
   if (prices === undefined) return 'cache: not priced (no cache.prices in this profile); the cut still applies'
   const estimate = estimateCutCost({
-    retainedTokens: tokensFromChars(keptChars),
-    removedTokens: tokensFromChars(droppedChars),
+    retainedTokens: keptTokens,
+    removedTokens: droppedTokens,
     prices,
     cacheState: 'unknown',
   })
@@ -303,6 +297,9 @@ export function createCutCommand(deps: CutCommandDeps): {
           }
           const keptChars = charsOf(kept)
           const droppedChars = charsOf(dropped)
+          // Both sides are estimated the same way, and the receipt says which way.
+          const keptTokens = estimateTokens(kept, deps.tokenMeter)
+          const droppedTokens = estimateTokens(dropped, deps.tokenMeter)
           const cut: CutPoint = {
             afterMessageId: argument,
             droppedIds,
@@ -337,12 +334,12 @@ export function createCutCommand(deps: CutCommandDeps): {
           deps.restoreLog?.forget(sessionId)
           const lines = [
             'cut point set after ' + (cut.turn === undefined ? 'the message' : 'turn ' + String(cut.turn)) + ' · boundary message ' + argument,
-            'kept ' + num(kept.length) + ' model-visible message(s) · approximately ' + num(keptChars) + ' characters (~' + num(tokensFromChars(keptChars)) + ' tokens, estimated)',
-            'dropped ' + num(dropped.length) + ' message(s) after it · approximately ' + num(droppedChars) + ' characters (~' + num(tokensFromChars(droppedChars)) + ' tokens, estimated) — every later request in this Session omits exactly these messages, and anything you send afterwards is never dropped',
+            'kept ' + num(kept.length) + ' model-visible message(s) · approximately ' + num(keptChars) + ' characters (~' + num(keptTokens.tokens) + ' tokens, ' + tokenLabel(keptTokens.source) + ')',
+            'dropped ' + num(dropped.length) + ' message(s) after it · approximately ' + num(droppedChars) + ' characters (~' + num(droppedTokens.tokens) + ' tokens, ' + tokenLabel(droppedTokens.source) + ') — every later request in this Session omits exactly these messages, and anything you send afterwards is never dropped',
             'the stored log is untouched: nothing was appended or replaced, so reload, forking and the other plugins stay unaffected',
             'the GUI transcript keeps every message (DSH cannot delete transcript text in place; a session fork is the only way)',
             'cut point: ' + deps.cutFile() + ' (this Session only; /context-prune clear removes it)',
-            cacheLine(deps, keptChars, droppedChars),
+            cacheLine(deps, keptTokens.tokens, droppedTokens.tokens),
             ...(deps.billionProbe === undefined ? [] : [billionLine(deps.billionProbe(session)) ?? '']),
             'operation ' + operationId(sessionId, cut, deps.operationLength ?? 16),
           ].filter((line) => line !== '')

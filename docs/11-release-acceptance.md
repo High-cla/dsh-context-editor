@@ -49,7 +49,7 @@ cd /d/git/dsh-context-editor && node scripts/check-all.mts            # 12 套�
 
 回执包含且**不包含**以下内容：
 
-- 包含：边界（turn、边界 message id）、保留与丢弃的消息数、按字符估算的 token、`the stored log is untouched` 说明、cut point 文件路径、cache 估算（无价格表则 `not priced`）、bili 探测结果、operation id。
+- 包含：边界（turn、边界 message id）、保留与丢弃的消息数、**标注来源的** token 估算（宿主 token meter 或 `characters/4`，混合时写明）、`the stored log is untouched` 说明、cut point 文件路径、cache 估算（无价格表则 `not priced`）、bili 探测结果、operation id。
 - 不包含：被丢弃消息的正文副本。插件不保存第二份载荷，`operation` 只是这些结构的哈希（`src/turn-cut-command.ts`）。
 
 `/context-prune status` 另外只输出：过滤器是否安装、边界 id、记录 id 的**数量**、请求统计（applications / last kept / last dropped / last missing / 全 stale / 部分 stale）、状态文件种类与路径、本 Session 的 cut 摘要、一致性结论、最近一次恢复失败的原因。它不输出 dropped id 全列表，也不输出消息正文。

@@ -18,6 +18,7 @@ import { createFilterRegistry } from './cut-filter.ts'
 import type { CutFilterRegistry } from './cut-filter.ts'
 import { defaultCutFile, readCut } from './cut-store.ts'
 import { probeBillionContext } from './adapters/billion-context.ts'
+import type { TokenMeterLike } from './adapters/token-estimate.ts'
 import { createRestoreLog } from './restore-log.ts'
 
 /** Cordis plugin name. */
@@ -54,6 +55,21 @@ function sessionIdOf(session: unknown): string | undefined {
   if (typeof direct === 'string' && direct.trim() !== '') return direct
   const header = (session as { header?: { id?: unknown } } | null | undefined)?.header?.id
   return typeof header === 'string' && header.trim() !== '' ? header : undefined
+}
+
+/**
+ * Read an optional host service without failing the plugin when it is absent.
+ * @param ctx - composed plugin context.
+ * @param name - service name.
+ * @returns the service, or undefined.
+ */
+function optionalService<T>(ctx: unknown, name: string): T | undefined {
+  try {
+    const value = (ctx as Record<string, unknown>)[name]
+    return value === undefined || value === null ? undefined : value as T
+  } catch {
+    return undefined
+  }
 }
 
 /** Host logger, when the composed context exposes one. */
@@ -107,6 +123,7 @@ export function apply(ctx: Context, config: Partial<Config> = {}): void {
   const registry = createFilterRegistry()
   const log = createRestoreLog()
   const logger = (ctx as { logger?: HostLogger }).logger
+  const tokenMeter = optionalService<TokenMeterLike>(ctx, 'tokenMeter')
 
   // The plugin owns every wrapper it installs: unload and HMR reload must leave none behind.
   ctx.effect(() => () => {
@@ -122,6 +139,7 @@ export function apply(ctx: Context, config: Partial<Config> = {}): void {
       registry,
       restoreLog: log,
       billionProbe: (session) => probeBillionContext({ sessionId: sessionIdOf(session) }),
+      ...(tokenMeter === undefined ? {} : { tokenMeter }),
       ...(config.cache === undefined ? {} : { cache: config.cache }),
     }))
   }, 'context-editor: /' + CUT_COMMAND + ' truncate-message | clear | status')

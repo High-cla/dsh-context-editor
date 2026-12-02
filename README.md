@@ -38,7 +38,7 @@ Cut point 按 Session ID 持久化在 `$DSH_HOME/context-editor/cuts.json`，并
 - 不回滚工具副作用、文件变更、request header/config、inbox 或第三方插件状态。
 - 状态文件损坏、版本未知或不可读时**拒绝写入**并明确报出状态，不会把损坏文件当成空状态覆盖。
 - 消息过滤依赖目标 DSH 版本的 `Session.deriveMessages()` 请求构建路径；升级 DSH 后必须重新运行兼容性测试与隔离 canary（`release-acceptance` 的 `request seam` 行会在该缝消失时 FAIL）。
-- 缓存成本目前是基于字符/4 的 token 估算与用户提供价格表的估价，不是 provider 实测 usage，也没有独立 cache scheduler / reconciliation 服务。
+- token 与成本都是**估算**：profile 提供宿主 `tokenMeter` 时逐条调用 `estimateMessage()`，否则退回 `characters/4`，回执标注来源；不使用 `TokenMeter.measure(session)`（它量的是 Session 的 durable surface，不是被过滤后的请求）。没有 provider 实测 usage，也没有独立 cache scheduler / reconciliation 服务。
 
 ## 外部插件职责
 

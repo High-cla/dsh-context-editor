@@ -71,6 +71,13 @@ src/
 | `/context-prune clear` | 撤过滤器 + 删 cut point（同样过 gate），失败恢复过滤器 |
 | `/context-prune status` | **只读**诊断：过滤器是否安装、边界、记录 id 数、请求统计、文件状态（五种）、本 Session 的 cut、内存与磁盘一致性、最近一次恢复失败 |
 
+### token 估算（`src/adapters/token-estimate.ts`）
+
+- 来源只有两种，且回执必须写明：宿主 `tokenMeter.estimateMessage()`（profile 提供时，逐条调用，仍属 heuristic）与本地 `characters/4`。逐条回退时标 `mixed`。
+- **不使用 `TokenMeter.measure(session)`**：它测量 Session 的 durable replay surface，而本插件只改 `deriveMessages()` 的结果；用它会报出一个 provider 从未收到的总量，因此明确拒绝（`scripts/token-estimate-test.mts` 第 4 节固化了「坏 meter 不炸点击」）。
+- 估算表的计量器若抛错、返回负数或 `NaN`，该条退回 `characters/4`，不中断点击。
+- 成本行只在 profile 配了 `cache.prices` 时给出，且固定 `cacheState: 'unknown'`（缓存是否命中不可知），不宣称实测节省。
+
 `status` 的统计语义分开计数：`applications`（真的删过消息的派生次数）、`lastKept`/`lastDropped`/`lastMissing`（最近一次派生）、`staleReads`（记录 id 全部不在线）、`partialStaleReads`（部分不在线）。输出只含数量与边界 id，不含被裁剪消息正文，也不含完整 dropped id 列表。
 
 ## 5. 安全 gate（`src/turn-cut-gate.ts`）
