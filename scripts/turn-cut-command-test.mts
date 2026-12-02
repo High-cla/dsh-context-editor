@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // Command contract: record an exact id set, install the filter, write nothing, refuse clearly.
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createCutCommand } from '../src/turn-cut-command.ts'
-import { readCut } from '../src/cut-store.ts'
+import { clearCut, loadCuts, readCut, saveCut } from '../src/cut-store.ts'
 import { cutFilterState } from '../src/cut-filter.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'cut-command-'))
@@ -136,25 +136,29 @@ assert.notEqual(readCut(cutFile, 'session-clear'), undefined, 'a refused clear m
 
 // 10. A failed write to the cut file rolls the live filter back.
 const rollbackAgent = makeAgent('session-rollback')
-mkdirSync(cutFile + '.tmp', { recursive: true })
-const failedWrite = await invoke(' truncate-message assistant-1', rollbackAgent)
+const failingSave = createCutCommand({
+  ...deps,
+  store: { load: loadCuts, save: () => { throw new Error('disk full') }, clear: clearCut },
+})
+const failedWrite = await failingSave.handler({ agent: rollbackAgent, rawInput: ' truncate-message assistant-1' } as never)
 assert.equal(failedWrite.kind, 'error')
 assert.match(String((failedWrite as { text: string }).text), /could not persist/)
 assert.equal(cutFilterState(rollbackAgent.session), undefined, 'the filter is rolled back when the cut cannot be persisted')
 assert.equal(rollbackAgent.session.deriveMessages().length, 5)
 assert.equal(readCut(cutFile, 'session-rollback'), undefined)
-rmSync(cutFile + '.tmp', { recursive: true, force: true })
 
 // 11. A failed clear restores the live filter and leaves the stored cut in place.
 const clearFailAgent = makeAgent('session-clearfail')
 await invoke(' truncate-message assistant-1', clearFailAgent)
-mkdirSync(cutFile + '.tmp', { recursive: true })
-const clearFailed = await invoke(' clear', clearFailAgent)
+const failingClear = createCutCommand({
+  ...deps,
+  store: { load: loadCuts, save: saveCut, clear: () => { throw new Error('disk full') } },
+})
+const clearFailed = await failingClear.handler({ agent: clearFailAgent, rawInput: ' clear' } as never)
 assert.equal(clearFailed.kind, 'error')
 assert.match(String((clearFailed as { text: string }).text), /could not clear/)
 assert.equal(clearFailAgent.session.deriveMessages().length, 3, 'a failed clear restores the live filter')
 assert.notEqual(readCut(cutFile, 'session-clearfail'), undefined, 'a failed clear keeps the stored cut')
-rmSync(cutFile + '.tmp', { recursive: true, force: true })
 
 rmSync(dir, { recursive: true, force: true })
 console.log('CUT COMMAND OK')

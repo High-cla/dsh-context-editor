@@ -12,8 +12,8 @@ import { measureContent } from './surface.ts'
 import { defaultFilterRegistry } from './cut-filter.ts'
 import type { CutFilterRegistry, MessageLike } from './cut-filter.ts'
 import type { RestoreLog } from './restore-log.ts'
-import { clearCut, readCut, saveCut } from './cut-store.ts'
-import type { CutPoint } from './cut-store.ts'
+import { clearCut, loadCuts, saveCut, snapshotOf } from './cut-store.ts'
+import type { CutFile, CutPoint, CutStoreStatus } from './cut-store.ts'
 import { estimateCutCost } from './cache/cost-model.ts'
 import type { ProviderPrices } from './cache/cost-model.ts'
 import { probeBillionContext } from './adapters/billion-context.ts'
@@ -42,6 +42,8 @@ export interface CutCommandDeps {
   registry?: CutFilterRegistry
   /** Last restore failure per Session, read by the status verb. */
   restoreLog?: RestoreLog
+  /** Cut-point persistence; tests inject a failing writer. */
+  store?: CutStore
   /** Optional price table; without it the cut is reported as unpriced. */
   cache?: { readonly prices?: ProviderPrices; readonly cacheTtlMs?: number }
   /** Read-only provider-ownership probe, informational only. */
@@ -51,6 +53,18 @@ export interface CutCommandDeps {
   /** Operation id length, in hex characters. */
   operationLength?: number
 }
+
+/**
+ * The persistence operations the command needs, so a failed write stays testable.
+ */
+export interface CutStore {
+  load(file: string): CutStoreStatus
+  save(file: string, sessionId: string, cut: CutPoint, base?: CutFile): CutPoint
+  clear(file: string, sessionId: string, base?: CutFile): boolean
+}
+
+/** The real store, used unless a caller injects one. */
+const defaultStore: CutStore = { load: loadCuts, save: saveCut, clear: clearCut }
 
 /** Restore the filter state that was live before a rolled-back write. */
 function restoreFilter(registry: CutFilterRegistry, session: CutSurface, previous: CutPoint | undefined): void {
@@ -172,19 +186,27 @@ export function createCutCommand(deps: CutCommandDeps): {
       const sessionId = typeof session.id === 'string' && session.id !== '' ? session.id : session.header?.id
       if (sessionId === undefined) return failure('this Session exposes no id; refusing so a cut point cannot leak into another Session.')
       const registry = deps.registry ?? defaultFilterRegistry
+      const store = deps.store ?? defaultStore
 
       if (verb === 'clear') {
         // clear mutates the same two states as a cut, so it takes the same gate:
         // changing the filter while a turn is running is exactly the race the gate exists for.
         try {
           return await deps.runIdleWrite(agent, async (): Promise<CommandResult> => {
-            const previous = readCut(deps.cutFile(), sessionId)
+            // One read per operation: the same snapshot decides the refusal and seeds the write.
+            let snapshot: CutFile
+            try {
+              snapshot = snapshotOf(store.load(deps.cutFile()))
+            } catch (error) {
+              return failure('nothing was changed: ' + reasonOf(error))
+            }
+            const previous = snapshot.cuts[sessionId]
             if (previous === undefined && registry.get(session) === undefined) {
               return failure('no cut point is set for this Session; nothing was changed.')
             }
             registry.remove(session)
             try {
-              clearCut(deps.cutFile(), sessionId)
+              store.clear(deps.cutFile(), sessionId, snapshot)
             } catch (error) {
               restoreFilter(registry, session, previous)
               return failure('could not clear ' + deps.cutFile() + '; the live filter was restored so this Session keeps its previous state: ' + reasonOf(error))
@@ -232,7 +254,13 @@ export function createCutCommand(deps: CutCommandDeps): {
           // Memory first, disk second: the filter is what the model sees, and a cut that
           // reached the disk without a live filter would silently stop applying. Both
           // writes are rolled back to the previous state when the later one fails.
-          const previous = readCut(deps.cutFile(), sessionId)
+          let snapshot: CutFile
+          try {
+            snapshot = snapshotOf(store.load(deps.cutFile()))
+          } catch (error) {
+            return failure('nothing was changed: ' + reasonOf(error))
+          }
+          const previous = snapshot.cuts[sessionId]
           registry.install(session, { afterMessageId: argument, droppedIds })
           const probe = session.deriveMessages() as readonly MessageLike[]
           if (probe.length !== kept.length) {
@@ -241,7 +269,7 @@ export function createCutCommand(deps: CutCommandDeps): {
               + String(probe.length) + ' message(s) instead of ' + String(kept.length) + '); nothing was changed.')
           }
           try {
-            saveCut(deps.cutFile(), sessionId, cut)
+            store.save(deps.cutFile(), sessionId, cut, snapshot)
           } catch (error) {
             restoreFilter(registry, session, previous)
             return failure('could not persist the cut point at ' + deps.cutFile() + '; the live filter was rolled back so this Session keeps its previous state: ' + reasonOf(error))
