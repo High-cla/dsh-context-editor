@@ -4,8 +4,8 @@
 # Load with: dsh plugin --profile <name> add <path-or-package>
 #
 # The plugin is a plain cordis plugin (export function apply + inject). It exposes
-# one command, /context-prune truncate-message <assistantMessageId>, driven by the
-# Assistant action in src/client/index.js.
+# /context-prune truncate-message, clear and status, driven by the Assistant action
+# in src/client/index.js.
 - insert:
     - id: context-editor
       name: dsh-context-editor
@@ -18,4 +18,3 @@
         #     inputPerMTok: 1
         #     cacheReadPerMTok: 0.1
         #     cacheWritePerMTok: 1.25
-        #   cacheTtlMs: 300000
