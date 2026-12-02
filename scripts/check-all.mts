@@ -32,6 +32,8 @@ const scripts = [
   'scripts/cost-model-test.mts',
   // Release matrix and profile wiring, read-only.
   'scripts/release-acceptance.mts',
+  // Profile bundle install: dependency, selection and lockfile, idempotent.
+  'scripts/install-profile-bundle-test.mts',
 ]
 
 let failed = 0

@@ -35,6 +35,11 @@ src/
 
 这是**运行时**裸包导入，插件经 profile junction 加载时 Node 解析到本仓库 realpath，因此本地开发要先 `npm run link:host`（`scripts/link-host-deps.mts` 把宿主的 `schemastery` 以 junction 链进 `./node_modules/@deepseek-ai/`，宿主根可用 `DSH_HOST_PACKAGES` 覆盖）；`node_modules/` 已进 `.gitignore`。
 
+### 装载为 profile bundle
+
+Web 侧边栏「插件」页的已安装列表由 `pluginManager.listBundles` 提供，它只枚举 profile 依赖、`dsh.profile.bundles` 选中项与安装目录自带的 bundle（`dsh-plugin-manager/lib/index.js:2206-2264`）。所以本插件要能被手动开关，必须**同时**是 profile 依赖并被 `dsh.profile.bundles` 选中；profile `cordis.patch.yml` 里再留一份裸 insert，会让两个来源插入同一个 `id: context-editor`。
+
+`node scripts/install-profile-bundle.mts --apply` 收敛这三件事（外加 `pnpm-lock.yaml` 的 `link:` 条目）：默认 dry run、幂等、写入前把三个文件备份到 `$DSH_HOME/backup-<日期>-install-bundle/`。bundle 开关改的是 `dsh.profile.bundles`，条目开关改的是 patch 里的 `disabled`——前者管整包装载，后者管单个 entry。回归：`scripts/install-profile-bundle-test.mts`。
 ## 2. 请求契约（`src/cut-filter.ts`）
 
 1. 边界 = 用户点击的那条模型可见消息（`assistant/message`）的 id；该消息保留。**记录的是一份精确 id 集合**（点击时边界之后的那几条消息），不是「前缀切片」。
@@ -107,7 +112,7 @@ src/
 
 回归：`scripts/turn-cut-gate-test.mts`（9 例）。理由：过滤器改变的是「下一次请求看到什么」，turn 跑到一半改它会让模型丢掉自己正在使用的中段上下文。
 
-## 6. 测试（`node scripts/check-all.mts`，15 套）
+## 6. 测试（`node scripts/check-all.mts`，16 套）
 
 | 脚本 | 覆盖 |
 |---|---|
@@ -125,7 +130,8 @@ src/
 | `scripts/billion-probe-test.mts` | bili 探测：proxy/native/absent/unknown、generation、坏 JSON |
 | `scripts/token-estimate-test.mts` | 宿主 meter / heuristic / mixed 来源标记；异常、负数与 NaN 的安全回退 |
 | `scripts/cost-model-test.mts` | warm/cold/unknown、部分覆盖、缓存读/写价差、clamp、confidence |
-| `scripts/release-acceptance.mts` | 只读发布检查：Node/DSH 版本、profile entry、第三方 owner、无 admission、无 fork、日志保持关闭、**request seam 仍在**、文档与脚本齐全 |
+| `scripts/release-acceptance.mts` | 只读发布检查：Node/DSH 版本、profile entry、第三方 owner、无 admission、无 fork、日志保持关闭、**request seam 仍在**、文档与脚本齐全、profile 是否把本包装成**已选中的 bundle**（Web 插件页能列出并开关） |
+| `scripts/install-profile-bundle-test.mts` | profile bundle 安装：dry run 不落盘、依赖/选择/lock 三处写入、裸 insert 被删且旁路 insert 保留、lock 条目按序插入、二次运行字节不变、缺文件时明确拒绝（22 断言） |
 
 不进 `check-all` 的运维脚本：`scripts/session-audit.mts` / `scripts/session-log-repair.mts`（旧日志写入实现的历史损坏审计与修复，默认 dry-run）；状态文件基准 `scripts/cut-store-bench.mts`（`npm run bench:store`，不进 `check-all`）。
 

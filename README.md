@@ -31,6 +31,18 @@ Cut point 按 Session ID 持久化在 `$DSH_HOME/context-editor/cuts.json`，并
 
 开发用本地装载需要一次 `npm run link:host`：插件经 profile junction 加载时 Node 解析到本仓库 realpath，宿主提供的 `@deepseek-ai/schemastery` 必须能在本仓库 `node_modules` 解析到（`node_modules/` 不入库）。
 
+## 装进 profile（Web 插件页可开关）
+
+要让本插件出现在 Web 侧边栏「插件」页的已安装列表里，它必须是 profile bundle，而不只是 `cordis.patch.yml` 里的一条裸 insert：该列表来自 `pluginManager.listBundles`，只枚举 profile 依赖、`dsh.profile.bundles` 选中项与安装目录自带的 bundle（`dsh-plugin-manager/lib/index.js:2206-2264`）。
+
+```bash
+node scripts/install-profile-bundle.mts            # dry run：只打印计划
+node scripts/install-profile-bundle.mts --apply    # 写 profile 文件
+```
+
+脚本幂等、默认不写盘，改三处：`package.json` 加 `"dsh-context-editor": "link:<本仓库>"` 并追加进 `dsh.profile.bundles`；`cordis.patch.yml` 删掉同名裸 insert（bundle 自带 patch 已经 insert 同一个 `id: context-editor`）；`pnpm-lock.yaml` 补 `link:` 条目。写入前把三个文件备份到 `$DSH_HOME/backup-<日期>-install-bundle/`。选项：`--profile <名字>`（默认 `web`）、`--home <DSH 目录>`、`--target <包目录>`。
+
+装好后是两层开关：bundle 开关改 `dsh.profile.bundles`（关 = 从列表移除但保留依赖，开 = 追加回末尾，可能改变配置优先级）；条目开关改 profile `cordis.patch.yml` 里的 `disabled`。改完刷新 GUI；行不出现就重启 `dsh web --profile web`（bundle 选择在组合时生效）。
 ## 语义边界
 
 - 当前 Session 原地生效；不 fork、不创建 child Session、不导航。
@@ -51,7 +63,7 @@ Cut point 按 Session ID 持久化在 `$DSH_HOME/context-editor/cuts.json`，并
 
 ## 验证
 
-`node scripts/check-all.mts` 执行 15 套自动检查：cut filter、filter registry、cut point、receipt、cut store、command、status、真实 Session 请求路径、idle gate、V4 format invariants、wiring、Bili probe、token estimate、cache cost model、release acceptance。测试清单和覆盖范围见 [实施现状与测试](docs/05-implementation-and-tests.md)。`node scripts/release-acceptance.mts` 单独给出只读的发布矩阵（PASS/FAIL/MANUAL/INFO）。
+`node scripts/check-all.mts` 执行 16 套自动检查：cut filter、filter registry、cut point、receipt、cut store、command、status、真实 Session 请求路径、idle gate、V4 format invariants、wiring、Bili probe、token estimate、cache cost model、release acceptance、profile bundle 安装。测试清单和覆盖范围见 [实施现状与测试](docs/05-implementation-and-tests.md)。`node scripts/release-acceptance.mts` 单独给出只读的发布矩阵（PASS/FAIL/MANUAL/INFO）。
 
 旧版本日志写入实现可能留下两类历史损坏。仅对确认受影响的日志，才使用以下工具；默认 dry-run，`--apply` 会修改日志并保留备份：
 

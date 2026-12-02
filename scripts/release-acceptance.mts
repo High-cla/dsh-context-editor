@@ -63,6 +63,19 @@ if (config === undefined) {
   row('PASS', 'profile wiring', 'entry present in profile ' + profile + (leftover ? ' · a leftover contextAuthority key is still set (unused since 0.3.0)' : ''))
 }
 
+// 3b. Profile bundle listing: the Web Plugins page enumerates profile dependencies plus
+// dsh.profile.bundles, so the row exists only when both carry this package.
+const profileManifest = readJson(join(profileDir, 'package.json'))
+const bundleName = manifest?.name
+if (profileManifest === undefined) {
+  row('MANUAL', 'profile bundle', 'no package.json in ' + profileDir + '; the Plugins page listing is unverified')
+} else {
+  const dependency = profileManifest.dependencies?.[bundleName]
+  const selected = (profileManifest.dsh?.profile?.bundles ?? []).includes(bundleName)
+  if (dependency === undefined) row('INFO', 'profile bundle', bundleName + ' is not a profile dependency; the Plugins page lists bundles only (scripts/install-profile-bundle.mts)')
+  else if (!selected) row('INFO', 'profile bundle', bundleName + ' is installed but not selected in dsh.profile.bundles; its Plugins toggle reads as off')
+  else row('PASS', 'profile bundle', bundleName + ' is a selected profile bundle (' + String(dependency) + ')')
+}
 // 4. Third-party context owners installed in the same profile, for the record.
 for (const pkg of ['billion-context', 'dsh-live-compact', 'dsh-plugin-save-token', 'dsh-plugin-iot-thinking']) {
   const installed = readJson(join(profileDir, 'node_modules', pkg, 'package.json'))?.version

@@ -12,7 +12,8 @@
   "scripts": {
     "test": "node scripts/check-all.mts",
     "link:host": "node scripts/link-host-deps.mts",
-    "bench:store": "node scripts/cut-store-bench.mts"
+    "bench:store": "node scripts/cut-store-bench.mts",
+    "install:bundle": "node scripts/install-profile-bundle.mts"
   },
   "dsh": {
     "bundle": {
