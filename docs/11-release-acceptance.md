@@ -23,12 +23,12 @@ rc 版本与正式版分别记录：rc 环境上的通过结果不能外推到�
 
 ```bash
 cd /d/git/dsh-context-editor && node scripts/release-acceptance.mts   # 只读，PASS/FAIL/MANUAL/INFO
-cd /d/git/dsh-context-editor && node scripts/check-all.mts            # 14 套测试
+cd /d/git/dsh-context-editor && node scripts/check-all.mts            # 15 套测试
 ```
 
 `release-acceptance.mts` 检查：Node 版本、DSH 版本与 peer 一致性、profile entry、同 profile 的第三方 owner 版本、入口是否仍注册 admission、源码里是否出现 `sessions.fork` / `forkSession` / `openSession`、**源码里是否出现 `session.append(` / `surfaceOp`（日志必须保持关闭）**、**request seam（`dsh-agent-loop` 是否仍从 `session.deriveMessages()` 构建并 `markAgentLoopRequest`）**、必需文档、注册脚本是否存在。
 
-`check-all.mts` 的 14 套：cut filter、filter registry（生命周期）、cut point（纯选择）、receipt（确定性文案）、cut store（状态/并发）、command、status、真实宿主 Session 请求路径、idle gate、V4 format invariants、wiring、bili probe、token estimate、cost model、release acceptance。
+`check-all.mts` 的 15 套：cut filter、filter registry（生命周期）、cut point（纯选择）、receipt（确定性文案）、cut store（状态/并发）、command、status、真实宿主 Session 请求路径、idle gate、V4 format invariants、wiring、bili probe、token estimate、cost model、release acceptance。
 
 ## 3. Canary 清单（隔离 Session）
 
@@ -57,6 +57,6 @@ cd /d/git/dsh-context-editor && node scripts/check-all.mts            # 14 套�
 ## 5. 明确不宣称的事
 
 - 不宣称「缓存无损」：裁剪点之后不再发送，但那段此前可能已被 provider 缓存；回执只给估算。
-- 不宣称「任意 profile 安全」：插件不写日志、不 `provide` 服务，但请求侧过滤依赖 `Session.deriveMessages()` 这一实现细节（唯一调用点 `dsh-agent-loop/lib/index.js:1091`）；DSH 升级后以 `scripts/cut-filter-test.mts` + canary 复核。
+- 不宣称「任意 profile 安全」：插件不写日志、不 `provide` 服务，但请求侧过滤依赖 `Session.deriveMessages()` 这一实现细节（唯一调用点 `dsh-agent-loop/lib/index.js:1091`）；DSH 升级后以 `scripts/request-path-test.mts` + canary 复核。
 - 不宣称「界面文字被删除」：DSH 的转录由 append-only 日志派生，唯一真删除机制是 fork。
 - 不宣称「跨会话生效」：cut point 以 Session id 为键，只影响该 Session 的请求。
