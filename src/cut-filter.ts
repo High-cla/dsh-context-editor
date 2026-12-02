@@ -9,7 +9,7 @@
  *
  * Every install is owned by a registry: the default one backs the module-level
  * helpers, and the plugin disposes it with its own fiber so an unload or HMR reload
- * leaves no wrapper behind (docs/12-follow-up-development-roadmap.md, P0-A).
+ * leaves no wrapper behind (docs/05-implementation-and-tests.md §2 请求契约).
  */
 
 /** The slice of a message the cut needs. */

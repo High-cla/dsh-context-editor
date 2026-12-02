@@ -6,7 +6,7 @@
  * log is never written, because the V4 format has no legal place for a silent
  * surface removal at idle time (docs/09-manual-prune-button.md §为什么日志不参与).
  *
- * Reads are status-bearing (docs/12-follow-up-development-roadmap.md, P0-B): a damaged
+ * Reads are status-bearing (docs/05-implementation-and-tests.md §3 cut point 存储): a damaged
  * file, an unknown version and an I/O error are never turned into an empty state,
  * because the next save would overwrite the only copy. Writes take a per-file lock and
  * a unique staging name so two Sessions saving at once cannot lose each other.
