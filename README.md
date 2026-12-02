@@ -51,7 +51,7 @@ Cut point 按 Session ID 持久化在 `$DSH_HOME/context-editor/cuts.json`，并
 
 ## 验证
 
-`node scripts/check-all.mts` 执行 12 套自动检查：cut filter、filter registry、cut store、command、status、真实 Session 请求路径、idle gate、V4 format invariants、wiring、Bili probe、cache cost model、release acceptance。`node scripts/release-acceptance.mts` 单独给出只读的发布矩阵（PASS/FAIL/MANUAL/INFO）。
+`node scripts/check-all.mts` 执行 14 套自动检查：cut filter、filter registry、cut point、receipt、cut store、command、status、真实 Session 请求路径、idle gate、V4 format invariants、wiring、Bili probe、token estimate、cache cost model、release acceptance。`node scripts/release-acceptance.mts` 单独给出只读的发布矩阵（PASS/FAIL/MANUAL/INFO）。
 
 旧版本日志写入实现可能留下两类历史损坏。仅对确认受影响的日志，才使用以下工具；默认 dry-run，`--apply` 会修改日志并保留备份：
 

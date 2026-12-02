@@ -6,6 +6,10 @@ const scripts = [
   'scripts/cut-filter-test.mts',
   // Filter lifecycle: one owner, exact restore, no stacked wrappers.
   'scripts/filter-registry-test.mts',
+  // Cut-point selection: the refusal table, without a host Session.
+  'scripts/cut-point-test.mts',
+  // Receipts: deterministic numbers, stable operation ids, no transcript text.
+  'scripts/receipt-test.mts',
   // Cut-point store: per-Session round trip, tolerant reads, default location.
   'scripts/cut-store-test.mts',
   // Command contract: record a cut, prove zero log writes, refuse clearly.

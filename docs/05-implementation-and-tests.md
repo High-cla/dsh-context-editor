@@ -10,6 +10,9 @@ src/
                          + agent/pre-step 钩子（重启后按 Session id 重装 cut point）
                          + ctx.effect teardown（插件卸载/HMR 时 dispose 全部请求过滤器）
   turn-cut-command.ts   /context-prune truncate-message <id> | clear | status
+                         编排 + 解析（parseCommandInput）；不做选择、不拼文案
+  cut-point.ts          纯选择：asCutSurface / deriveHistory / selectCut / turnOfMessage
+  receipt.ts            回执与 status 的全部文案：formatCount / operationId / cutReceipt / statusReport
   cut-filter.ts         applyCut 纯函数 + Filter Registry（install/get/remove/disposeAll/liveCount）
   cut-store.ts          cut point 存储：状态化读取（missing/valid/invalid/unsupported-version/unreadable）
                          + 每文件锁 + 唯一 staging 名 + 显式 snapshot 的 save/clear
@@ -17,6 +20,7 @@ src/
   turn-cut-gate.ts      原子 idle gate（status → inbox → runMaintenance）
   surface.ts            measureContent（码点计量）
   adapters/billion-context.ts  只读探测，仅用于回执告知
+  adapters/token-estimate.ts   token 来源（宿主 meter 或 characters/4）+ 来源标签
   cache/cost-model.ts          保留前缀/被丢弃后缀的成本估算（需 prices）
   client/index.js       conversation.chat.assistant-actions 回合尾部按钮
 ```
@@ -63,7 +67,9 @@ src/
 - 并发：每文件一把 `mkdir` 锁（`<file>.lock`，30s 视为废弃，超时 2s 可由 `DSH_CUT_LOCK_TIMEOUT_MS` 调整），staging 文件名含 `pid` + 随机串，`rename` 原子落地；失败时清理 staging 并保留原文件。
 - 状态文件仍是**单个 JSON**：完整 read→parse→validate→mutate→write 的基准由 `scripts/cut-store-bench.mts`（P2-C 交付）给出，只有目标环境实测证明成为问题时才考虑分片。
 
-## 4. 命令（`src/turn-cut-command.ts`）
+## 4. 命令（`src/turn-cut-command.ts`，选择在 `cut-point.ts`，文案在 `receipt.ts`）
+
+解析规则（`parseCommandInput`，P2-B）：空输入 / 未知子命令 / `clear` 或 `status` 带多余参数 / `truncate-message` 少参数或多于一个参数，全部返回 usage 并附具体原因；不做模糊匹配、不猜 id。
 
 | 命令 | 行为 |
 |---|---|
@@ -91,12 +97,14 @@ src/
 
 回归：`scripts/turn-cut-gate-test.mts`（9 例）。理由：过滤器改变的是「下一次请求看到什么」，turn 跑到一半改它会让模型丢掉自己正在使用的中段上下文。
 
-## 6. 测试（`node scripts/check-all.mts`，12 套）
+## 6. 测试（`node scripts/check-all.mts`，14 套）
 
 | 脚本 | 覆盖 |
 |---|---|
 | `scripts/cut-filter-test.mts` | 精确 id 集合、点击后新消息不被吞、`nothing`/`stale`、安装/移动/撤除、无 `deriveMessages` 拒装、折叠摘要新 id 不被误删 |
 | `scripts/filter-registry-test.mts` | 生命周期：disposeAll 恢复原方法、多 Session、单 Session 移除、retarget 不叠层、外部替换不被覆盖、幂等 dispose、非数组 fail-closed、selection 冻结、partial/全 stale 统计分离 |
+| `scripts/cut-point-test.mts` | 纯选择表：精确 id 集合、边界即末条、未知边界、后缀无 id、历史派生异常/非数组、Session 形状守卫、turn 解析容错（投影抛错只丢 turn） |
+| `scripts/receipt-test.mts` | 回执：确定性千分位（不依赖 locale）、operation id 稳定/长度下界/对 cut 敏感、不打印消息正文与被丢 id 列表、cache 与 bili 行、status 六种一致性文案 |
 | `scripts/cut-store-test.mts` | 五种读取状态、损坏/未知版本拒绝写且文件字节不变、legacy 可选字段宽容、I-O 错误不冒充 missing、唯一 staging 与失败清理、**两个进程并发保存都保留**、锁占用拒绝、`DSH_HOME` 默认路径 |
 | `scripts/turn-cut-command-test.mts` | 回执字段、零 append、五类拒绝、filter 生效与持久化、`clear`、clear 过 gate、save/clear 失败回滚（注入失败 store） |
 | `scripts/turn-cut-status-test.mts` | status 只读（不改文件/不装过滤器/不 append）、五种文件状态、内存-vs-磁盘一致/仅磁盘/不一致、恢复失败可见、partial-stale 统计 |

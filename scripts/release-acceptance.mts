@@ -80,7 +80,7 @@ if (entryText.includes('post-execute')) {
   row('PASS', 'single ownership', 'no tools/post-execute admission in the entry')
 }
 
-const sources = ['index.ts', 'turn-cut-command.ts', 'cut-filter.ts', 'cut-store.ts', 'turn-cut-gate.ts', 'restore-log.ts', 'surface.ts', 'adapters/billion-context.ts', 'cache/cost-model.ts']
+const sources = ['index.ts', 'turn-cut-command.ts', 'cut-point.ts', 'receipt.ts', 'cut-filter.ts', 'cut-store.ts', 'turn-cut-gate.ts', 'restore-log.ts', 'surface.ts', 'adapters/billion-context.ts', 'adapters/token-estimate.ts', 'cache/cost-model.ts']
 const forbidden = []
 const writes = []
 for (const file of sources) {

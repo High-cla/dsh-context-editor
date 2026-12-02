@@ -23,12 +23,12 @@ rc 版本与正式版分别记录：rc 环境上的通过结果不能外推到�
 
 ```bash
 cd /d/git/dsh-context-editor && node scripts/release-acceptance.mts   # 只读，PASS/FAIL/MANUAL/INFO
-cd /d/git/dsh-context-editor && node scripts/check-all.mts            # 12 套测试
+cd /d/git/dsh-context-editor && node scripts/check-all.mts            # 14 套测试
 ```
 
 `release-acceptance.mts` 检查：Node 版本、DSH 版本与 peer 一致性、profile entry、同 profile 的第三方 owner 版本、入口是否仍注册 admission、源码里是否出现 `sessions.fork` / `forkSession` / `openSession`、**源码里是否出现 `session.append(` / `surfaceOp`（日志必须保持关闭）**、**request seam（`dsh-agent-loop` 是否仍从 `session.deriveMessages()` 构建并 `markAgentLoopRequest`）**、必需文档、注册脚本是否存在。
 
-`check-all.mts` 的 12 套：cut filter、filter registry（生命周期）、cut store（状态/并发）、command、status、真实宿主 Session 请求路径、idle gate、V4 format invariants、wiring、bili probe、cost model、release acceptance。
+`check-all.mts` 的 14 套：cut filter、filter registry（生命周期）、cut point（纯选择）、receipt（确定性文案）、cut store（状态/并发）、command、status、真实宿主 Session 请求路径、idle gate、V4 format invariants、wiring、bili probe、token estimate、cost model、release acceptance。
 
 ## 3. Canary 清单（隔离 Session）
 
