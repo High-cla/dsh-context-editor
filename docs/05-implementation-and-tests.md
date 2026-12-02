@@ -1,16 +1,19 @@
 # 05. 实施现状与测试
 
-> 更新：2026-12-01（DSH `0.2.2-rc.5`）。本文只描述**当前分支实际存在**的能力；发布门槛见 [11-release-acceptance.md](11-release-acceptance.md)，语义与格式证据见 [09-manual-prune-button.md](09-manual-prune-button.md)。
+> 更新：2026-12-02（DSH `0.2.2-rc.5`）。本文只描述**当前分支实际存在**的能力；发布门槛见 [11-release-acceptance.md](11-release-acceptance.md)，语义与格式证据见 [09-manual-prune-button.md](09-manual-prune-button.md)，分阶段计划见 [12-follow-up-development-roadmap.md](12-follow-up-development-roadmap.md)。
 
 ## 1. 当前代码结构
 
 ```text
 src/
-  index.ts              插件入口：name / inject(['commands']) / apply / default
-                        + agent/pre-step 钩子（重启后按 Session id 重装 cut point）
-  turn-cut-command.ts   /context-prune truncate-message <assistantMessageId> | clear
-  cut-filter.ts         请求侧过滤器：applyCut 纯函数 + install/remove/state
-  cut-store.ts          cut point 存储：$DSH_HOME/context-editor/cuts.json
+  index.ts              插件入口：name / inject(['commands']) / Config / apply / default
+                         + agent/pre-step 钩子（重启后按 Session id 重装 cut point）
+                         + ctx.effect teardown（插件卸载/HMR 时 dispose 全部请求过滤器）
+  turn-cut-command.ts   /context-prune truncate-message <id> | clear | status
+  cut-filter.ts         applyCut 纯函数 + Filter Registry（install/get/remove/disposeAll/liveCount）
+  cut-store.ts          cut point 存储：状态化读取（missing/valid/invalid/unsupported-version/unreadable）
+                         + 每文件锁 + 唯一 staging 名 + 显式 snapshot 的 save/clear
+  restore-log.ts        最近一次恢复失败的按 Session 记录（有界），供 status 读取
   turn-cut-gate.ts      原子 idle gate（status → inbox → runMaintenance）
   surface.ts            measureContent（码点计量）
   adapters/billion-context.ts  只读探测，仅用于回执告知
@@ -18,28 +21,59 @@ src/
   client/index.js       conversation.chat.assistant-actions 回合尾部按钮
 ```
 
-已删除（2026-12-01 机制改道）：`truncate-session.ts`（日志 writer）、`write-guard.ts`（写入门）、`adapters/spine-readonly.ts`、`adapters/provider-usage.ts`、`cache/scheduler.ts`、`cache/reconciliation.ts`、`cache/breaker.ts`，以及对应测试。它们全部服务于"把裁剪写进日志"，而 V4 格式在空闲态没有合法位置（证据见 docs/09 §为什么日志不参与）。
+已删除（2026-12-01 机制改道）：`truncate-session.ts`（日志 writer）、`write-guard.ts`（写入门）、`adapters/spine-readonly.ts`、`adapters/provider-usage.ts`、`cache/scheduler.ts`、`cache/reconciliation.ts`、`cache/breaker.ts`，以及对应测试。它们全部服务于「把裁剪写进日志」，而 V4 格式在空闲态没有合法位置（证据见 docs/09 §为什么日志不参与）。
 
 ### 配置契约
 
-`src/index.ts` 导出运行时 schema：`export const Config = Schema.object({ cutFile, cache: { prices, cacheTtlMs } })`（`@deepseek-ai/schemastery`），类型为 `export type Config = Schemastery.TypeT<typeof Config>`，`apply(ctx, config: Partial<Config> = {})`。DSH 加载器在 `cordis-plugin-loader/lib/index.js:748` 读 `fiber.runtime.Config` 并用 `schema.simplify` 回填 `entry.options.config`：只有 TS interface 时配置既不校验也不填默认值。
+`src/index.ts` 导出运行时 schema：`export const Config = Schema.object({ cutFile, cache: { prices } })`（`@deepseek-ai/schemastery`），类型为 `export type Config = Schemastery.TypeT<typeof Config>`，`apply(ctx, config: Partial<Config> = {})`。DSH 加载器在 `cordis-plugin-loader/lib/index.js:748` 读 `fiber.runtime.Config` 并用 `schema.simplify` 回填 `entry.options.config`：只有 TS interface 时配置既不校验也不填默认值。
+
+`cache.cacheTtlMs` 已删除（0.3.0-rc.3）：没有任何代码消费它，保留一个不生效的配置等于宣称未实现的能力。
 
 这是**运行时**裸包导入，插件经 profile junction 加载时 Node 解析到本仓库 realpath，因此本地开发要先 `npm run link:host`（`scripts/link-host-deps.mts` 把宿主的 `schemastery` 以 junction 链进 `./node_modules/@deepseek-ai/`，宿主根可用 `DSH_HOST_PACKAGES` 覆盖）；`node_modules/` 已进 `.gitignore`。
 
-## 2. 请求契约（`src/cut-filter.ts` + `src/turn-cut-command.ts`）
+## 2. 请求契约（`src/cut-filter.ts`）
 
-1. 边界 = 用户点击的那条模型可见消息（`assistant/message`）的 id；该消息保留。**记录的是一份精确 id 集合**（点击时边界之后的那几条消息），不是"前缀切片"。
-2. `applyCut(messages, droppedIds)` 纯函数，返回 `{ messages, applied, reason?, kept, dropped }`；`reason` 只会是 `nothing`（集合为空）或 `stale`（集合中没有任何 ID 仍出现在当前请求消息列表中）。
-   **为什么是 id 集合而不是切片（0.3.0-rc.1 的真实事故）**：按边界 id 切片会把"点击之后用户新发的消息"一起切掉，模型于是只看到自己上一句、答出「收到」这类复读。集合只移除点击当时存在的那几条，之后的新消息永远通过；回归在 `scripts/cut-filter-test.mts` 第 2/7 节与 `scripts/turn-cut-command-test.mts` 第 3 节。
-3. 过滤器只包一层 `Session.deriveMessages()`——DSH 里它唯一的调用点是请求构建（`dsh-agent-loop/lib/index.js:1091`），所以影响面精确等于"provider 请求内容"。
-4. 安装后立刻回读一次 `deriveMessages()` 校验长度；不符即 `removeCutFilter` 并报错，**不写 cut point**。
-4.1 **失败一律回滚**：truncate 与 `clear` 都在 gate 内先取旧状态，任何后续步骤失败就 `restoreFilter` 回旧过滤器（旧状态为空则 `removeCutFilter`），再报 `could not clear <file>; the live filter was restored…` / `could not persist the cut point at <file>; the live filter was rolled back…`。顺序固定「先内存、后磁盘」，避免出现 `cuts.json` 有 cut 而活过滤器没有的静默失效。
-5. **不写日志**：命令路径没有任何 `session.append`；测试里 `append` 直接抛错来证明这一点，`scripts/release-acceptance.mts` 另外静态断言源码不含 `session.append(` / `surfaceOp`。
-6. cut point 落 `$DSH_HOME/context-editor/cuts.json`（`{ version: 1, cuts: { [sessionId]: CutPoint } }`），原子写（`.tmp` + rename）；文件缺失/损坏按空处理。
-7. 重启后由 `agent/pre-step` 钩子重装：Session id 命中且尚未安装时 `installCutFilter`；装不上（Session 没有 `deriveMessages`）就静默跳过，不阻断对话。
-8. `/context-prune clear` 同时撤过滤器与 cut point，并且**同样经过 idle gate**（忙碌时拒绝，过滤器与状态文件都不动）。
+1. 边界 = 用户点击的那条模型可见消息（`assistant/message`）的 id；该消息保留。**记录的是一份精确 id 集合**（点击时边界之后的那几条消息），不是「前缀切片」。
+2. `applyCut(messages, droppedIds)` 纯函数，返回 `{ messages, applied, reason?, kept, dropped, missing }`；`reason` 只会是 `nothing`（集合为空）或 `stale`（集合中没有任何 ID 仍出现在当前请求消息列表中）；`missing` 是本次派生中缺席的记录 id 数。
+   **为什么是 id 集合而不是切片（0.3.0-rc.1 的真实事故）**：按边界 id 切片会把「点击之后用户新发的消息」一起切掉，模型于是只看到自己上一句、答出「收到」这类复读。集合只移除点击当时存在的那几条，之后的新消息永远通过；回归在 `scripts/cut-filter-test.mts` 第 2/7 节与 `scripts/request-path-test.mts` 第 4 节（真实 Session 上追加 `turn/start` + 新 `user/message`）。
+3. **单一 owner**：`createFilterRegistry()` 返回 `{ install, get, remove, disposeAll, liveCount }`。插件 `apply()` 创建一个实例，命令路径与恢复路径共用同一个（`CutCommandDeps.registry`、`reapplyStoredCut`），并注册 `ctx.effect(() => () => registry.disposeAll())`，所以 unload/HMR 不会把 wrapper 留在还活着的 Session 上。
+4. 安装语义：同一 Session 再次 install 只移动 selection，绝不叠第二层 wrapper；selection 安装时做冻结快照（`Object.freeze([...ids])` + 派生的 `Set`），调用方之后改自己的数组不影响过滤器。
+5. 撤销语义：只有目标对象上仍是本插件的 wrapper 时才恢复；若其它插件后来替换了该方法，dispose 不动它。恢复时保留原形状——实例本来没有 own 方法就 `delete`（回到 prototype），本来有就写回原函数。
+6. **fail-closed**：底层 `deriveMessages()` 返回非数组时抛错（`… refused to pass an unfiltered history …`），绝不把未过滤的历史静默送给 provider。
+7. 过滤器只包一层 `Session.deriveMessages()`——DSH 里它唯一的调用点是请求构建（`dsh-agent-loop/lib/index.js:1091`，`markAgentLoopRequest` 标记请求），所以影响面精确等于「provider 请求内容」。`scripts/release-acceptance.mts` 的 `request seam` 行静态守住这条缝。
+8. 安装后立刻回读一次 `deriveMessages()` 校验长度；不符即回滚并报错，**不写 cut point**。
+9. **失败一律回滚**：truncate 与 `clear` 都在 gate 内先取旧状态，任何后续步骤失败就 `restoreFilter` 回旧过滤器（旧状态为空则 `registry.remove`），再报 `could not clear <file>; the live filter was restored…` / `could not persist the cut point at <file>; the live filter was rolled back…`。顺序固定「先内存、后磁盘」，避免出现 `cuts.json` 有 cut 而活过滤器没有的静默失效。
+10. **不写日志**：命令路径没有任何 `session.append`；测试里 `append` 直接抛错来证明这一点，`scripts/release-acceptance.mts` 另外静态断言源码不含 `session.append(` / `surfaceOp`。
 
-## 3. 安全 gate（`src/turn-cut-gate.ts`）
+## 3. cut point 存储（`src/cut-store.ts`）
+
+`loadCuts(file)` 返回判别式状态，而不是「解析不出来就当空」：
+
+| 状态 | 含义 | 写操作 |
+|---|---|---|
+| `missing` | 文件不存在（`ENOENT`） | 允许按空状态初始化 |
+| `valid` | 顶层对象 + `version === 1` + 每条 cut 合法 | 允许 |
+| `invalid` | 非 JSON、无 `version`、`cuts` 非对象、条目字段类型错误 | **拒绝**，文件保持字节不变 |
+| `unsupported-version` | `version !== 1` | **拒绝**（不降级） |
+| `unreadable` | 权限/I-O 错误、路径是目录等 | **拒绝**（不伪装成 missing） |
+
+- 条目宽容边界只覆盖**缺失的可选字段**（`droppedIds` → `[]`、计数 → 0、`createdAt` → `''`）；必需字段类型错误即整份 `invalid`，不会「丢掉坏条目再覆盖原文件」。
+- `readCut(file, sessionId)` 在损坏/未知版本/不可读时抛 `CutStoreError`（`code` = `invalid`/`unsupported-version`/`unreadable`/`locked`），命令与 `agent/pre-step` 都把它转成可见报告，而不是当成「没有 cut」。
+- 写入：`saveCut(file, sessionId, cut, base?)` / `clearCut(file, sessionId, base?)`。命令层先 `loadCuts` 取得快照，再把同一快照作为 `base` 传入，做到**一次读、一次改、一次写**；`base` 省略时 store 自己读并同样拒绝损坏状态。
+- 并发：每文件一把 `mkdir` 锁（`<file>.lock`，30s 视为废弃，超时 2s 可由 `DSH_CUT_LOCK_TIMEOUT_MS` 调整），staging 文件名含 `pid` + 随机串，`rename` 原子落地；失败时清理 staging 并保留原文件。
+- 状态文件仍是**单个 JSON**：完整 read→parse→validate→mutate→write 的基准由 `scripts/cut-store-bench.mts`（P2-C 交付）给出，只有目标环境实测证明成为问题时才考虑分片。
+
+## 4. 命令（`src/turn-cut-command.ts`）
+
+| 命令 | 行为 |
+|---|---|
+| `/context-prune truncate-message <assistantMessageId>` | 记 cut point + 装请求过滤器（均过 idle gate），回执列出边界、保留/丢弃数量、字符与估算 token、状态文件路径、cache/bili 行、operation id |
+| `/context-prune clear` | 撤过滤器 + 删 cut point（同样过 gate），失败恢复过滤器 |
+| `/context-prune status` | **只读**诊断：过滤器是否安装、边界、记录 id 数、请求统计、文件状态（五种）、本 Session 的 cut、内存与磁盘一致性、最近一次恢复失败 |
+
+`status` 的统计语义分开计数：`applications`（真的删过消息的派生次数）、`lastKept`/`lastDropped`/`lastMissing`（最近一次派生）、`staleReads`（记录 id 全部不在线）、`partialStaleReads`（部分不在线）。输出只含数量与边界 id，不含被裁剪消息正文，也不含完整 dropped id 列表。
+
+## 5. 安全 gate（`src/turn-cut-gate.ts`）
 
 `runIdleWriteGate(agent, task)`：
 
@@ -48,38 +82,41 @@ src/
 3. 宿主无 `runMaintenance` → 拒绝（`no atomic idle gate`）。
 4. 通过 `runMaintenance(signal => task(signal))` 在原子 claim 的空闲阶段执行；signal 已 abort → 拒绝。
 
-回归：`scripts/turn-cut-gate-test.mts`（9 例：单次 claim 且透传返回值、`running`、缺 `status`、`nextTurn`/`nextStep` 排队、无 `runMaintenance`、并发 claim 不执行 task、signal 透传、`pendingInboxCount` 求和与缺 inbox）。
+回归：`scripts/turn-cut-gate-test.mts`（9 例）。理由：过滤器改变的是「下一次请求看到什么」，turn 跑到一半改它会让模型丢掉自己正在使用的中段上下文。
 
-理由：过滤器改变的是"下一次请求看到什么"，turn 跑到一半改它会让模型丢掉自己正在使用的中段上下文。
-
-## 4. 测试（`node scripts/check-all.mts`）
+## 6. 测试（`node scripts/check-all.mts`，12 套）
 
 | 脚本 | 覆盖 |
 |---|---|
-| `scripts/cut-filter-test.mts` | 边界保留、`absent`/`already` 报告、安装/移动/撤除、stale 计数、无 `deriveMessages` 拒装、**折叠摘要新 id 不被误删**（第 10 节：只按 id 删，不按区间删） |
-| `scripts/cut-store-test.mts` | 按 Session 往返、替换幂等、`clear`、损坏 JSON 容错、`DSH_HOME` 默认路径 |
-| `scripts/turn-cut-command-test.mts` | 回执字段（turn/保留/丢弃/未写日志/GUI 说明/cut point 路径/cache/bili/operation）、**零 append**、五类拒绝、filter 生效与持久化、`clear`；第 9–11 节：`clear` 过 gate（忙碌时过滤器与状态文件都不动）、`saveCut` 失败回滚过滤器、`clearCut` 失败恢复过滤器 |
-| `scripts/turn-cut-gate-test.mts` | 原子 idle gate 单测：claim 成功且透传返回值、`running`、缺 `status`、`nextTurn`/`nextStep` 排队、无 `runMaintenance`、并发 claim 不执行 task、AbortSignal 透传、`pendingInboxCount` 求和与缺 inbox |
-| `scripts/format-invariant-test.mts` | **格式事实**：花括号外替换被拒、合成 turn 撞号被拒、空 `system/message` 投影 `null` 而空 `user/message` 投影消息（安装版校验器实跑） |
-| `scripts/wiring-test.mts` | 真实 `dsh-app-boot` 按裸包名装载 profile、命令注册与注销、依赖延迟到达、`unwrapExports` 保留 `inject`、导出的 `Config` 是 Schemastery schema 且能给空配置填默认值 |
-| `scripts/billion-probe-test.mts` | bili 探测：proxy/native/absent/unknown、generation、文件不可读与坏 JSON |
+| `scripts/cut-filter-test.mts` | 精确 id 集合、点击后新消息不被吞、`nothing`/`stale`、安装/移动/撤除、无 `deriveMessages` 拒装、折叠摘要新 id 不被误删 |
+| `scripts/filter-registry-test.mts` | 生命周期：disposeAll 恢复原方法、多 Session、单 Session 移除、retarget 不叠层、外部替换不被覆盖、幂等 dispose、非数组 fail-closed、selection 冻结、partial/全 stale 统计分离 |
+| `scripts/cut-store-test.mts` | 五种读取状态、损坏/未知版本拒绝写且文件字节不变、legacy 可选字段宽容、I-O 错误不冒充 missing、唯一 staging 与失败清理、**两个进程并发保存都保留**、锁占用拒绝、`DSH_HOME` 默认路径 |
+| `scripts/turn-cut-command-test.mts` | 回执字段、零 append、五类拒绝、filter 生效与持久化、`clear`、clear 过 gate、save/clear 失败回滚（注入失败 store） |
+| `scripts/turn-cut-status-test.mts` | status 只读（不改文件/不装过滤器/不 append）、五种文件状态、内存-vs-磁盘一致/仅磁盘/不一致、恢复失败可见、partial-stale 统计 |
+| `scripts/request-path-test.mts` | **真实宿主 Session**：基线派生、装过滤器后的派生、消息对象复用与 deep-freeze、日志长度不变、新消息通过、dispose 后 own 属性被删除、非数组 fail-closed、cut point 往返后重装 |
+| `scripts/turn-cut-gate-test.mts` | 原子 idle gate 单测 9 例 |
+| `scripts/format-invariant-test.mts` | V4 格式事实：花括号外替换被拒、合成 turn 撞号被拒、空 `system/message` 投影 `null` 而空 `user/message` 投影消息 |
+| `scripts/wiring-test.mts` | 真实 `dsh-app-boot` 按裸包名装载、命令注册与注销、依赖延迟到达、`unwrapExports` 保留 `inject`、`Config` 是 Schemastery schema 且填默认值 |
+| `scripts/billion-probe-test.mts` | bili 探测：proxy/native/absent/unknown、generation、坏 JSON |
 | `scripts/cost-model-test.mts` | warm/cold/unknown、部分覆盖、缓存读/写价差、clamp、confidence |
-| `scripts/release-acceptance.mts` | 只读发布检查：Node/DSH 版本、profile entry、第三方 owner 版本、无 admission、无 fork、**日志保持关闭**、文档与脚本齐全 |
+| `scripts/release-acceptance.mts` | 只读发布检查：Node/DSH 版本、profile entry、第三方 owner、无 admission、无 fork、日志保持关闭、**request seam 仍在**、文档与脚本齐全 |
 
-历史实跑记录（2026-12-01，清理前）：九套全部 `PASS` → `ALL CHECKS PASS`；`release-acceptance` → `RELEASE ACCEPTANCE OK · 3 manual row(s)`。本次清理移除了不再使用的 `session-replace-probe`；加入 `turn-cut-gate-test` 后当前检查清单为九套；本次远程仓库清理未在目标 DSH/Windows 运行环境执行测试。
+不进 `check-all` 的运维脚本：`scripts/session-audit.mts` / `scripts/session-log-repair.mts`（旧日志写入实现的历史损坏审计与修复，默认 dry-run）；状态文件基准 `scripts/cut-store-bench.mts` 由 P2-C 交付。
 
-## 5. 集成验收
+## 7. 集成验收
 
-历史真机验收记录（2026-12-01，原记录位于现已归档清理的 handoff scratchpad）：按钮位置、Session 身份不变、无 fork/无导航、裁剪后模型看不到被丢弃的消息、GUI 文字仍在、重载后会话可加载。该记录不是本次清理后的自动回归结果，升级 DSH 后仍须重做隔离 canary。
+历史真机验收记录（2026-12-01，原记录位于已归档清理的 handoff scratchpad）：按钮位置、Session 身份不变、无 fork/无导航、裁剪后模型看不到被丢弃的消息、GUI 文字仍在、重载后会话可加载。该记录不是当前版本的自动回归结果，升级 DSH 后仍须重做隔离 canary。
 
 仍为人工项（`scripts/release-acceptance.mts` 标 MANUAL）：
 
 1. 重启 GUI 后点一次剪刀，确认回执出现 `cut point set …`、`the stored log is untouched`、`cache:`、`billion-context:`、`operation`。
-2. 再发一条消息，确认模型答不出被丢弃的消息，同时日志事件数不增长。
-3. 重启 DSH 后在同一 Session 发消息，确认 cut 仍然生效（`agent/pre-step` 重装）。
-4. 运行中点击 / inbox 有排队 input，均被 gate 拒绝且无状态变化。
+2. 再发一条实质消息，确认模型答的是新问题（不是复读），同时日志事件数不增长。
+3. `/context-prune status` 应报 `consistency: consistent`。
+4. 重启 DSH 后在同一 Session 发消息，确认 cut 仍然生效（`agent/pre-step` 重装）。
+5. 运行中点击 / inbox 有排队 input，均被 gate 拒绝且无状态变化。
+6. 手动破坏 `cuts.json`（例如写入 `not json`）后打开会话：会话必须仍能加载，`status` 报 `invalid`，写入被拒绝且文件字节不变。
 
-## 6. 验收指标（当前分支）
+## 8. 验收指标（当前分支）
 
 | 指标 | 目标 | 状态 |
 |---|---|---|
@@ -88,4 +125,6 @@ src/
 | 非 idle / 排队 input | 0 | gate 拒绝（测试覆盖） |
 | 未知 messageId / 已是最后一条 | 0 副作用 | 拒绝（测试覆盖） |
 | 跨重启失效 | 0 | `cuts.json` + `agent/pre-step` 重装 |
+| 卸载/HMR 遗留 wrapper | 0 | registry.disposeAll + 生命周期测试 |
+| 损坏/未知版本状态被覆盖 | 0 | 状态化读取 + 拒绝写（测试覆盖） |
 | provider 实测 cache 影响 | 报告实测分布 | `cache.prices` 配好后真机核对（MANUAL） |

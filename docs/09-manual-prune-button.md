@@ -25,7 +25,9 @@ Client half 注册 DSH 的 `conversation.chat.assistant-actions` slot，动作 I
 - **只裁剪请求**：DSH 的 append-only 日志、GUI 转录、工具副作用、请求配置、inbox 与外部插件状态都不受影响；重载、fork、compaction 不受威胁。
 - **GUI 文字不会消失（设计如此）**：转录由 append-only 日志派生，`dsh-session-persistence-jsonl/README.md:167` 明写没有任何删除会话文件的 API；也没有 rewind/undo。唯一能让文字真正消失的机制是 DSH 原生 fork（`SessionStore.fork`，即每条消息上的 Branch 按钮）。验收方式是「模型看不到」而不是「界面上消失」；验证技巧：点完后问「我上一条消息是什么」，模型会答出保留前缀里的最后一条。
 - **缓存代价**：被丢弃的消息不再进入请求，但它们可能已经在 provider 侧缓存过；截断点之后的前缀缓存命中会失效。回执按 `cache.prices` 估算，没配价格表就写 `not priced`。
-- **不持久到日志，持久到状态文件**：cut point 落在 `cuts.json`，DSH 重启后由 `agent/pre-step` 钩子按 Session id 重新安装；状态文件损坏按空处理，不会阻断会话。
+- **不持久到日志，持久到状态文件**：cut point 落在 `cuts.json`，DSH 重启后由 `agent/pre-step` 钩子按 Session id 重新安装；恢复失败只记一条日志与诊断（`/context-prune status` 可见），不阻断对话。状态文件**不会被「损坏当空」处理**：`missing` / `valid` / `invalid` / `unsupported-version` / `unreadable` 五种状态分开报出，后三种一律拒绝写入并保持文件字节不变（`src/cut-store.ts`）。
+- **卸载不遗留过滤器**：插件 `apply()` 拥有唯一的 Filter Registry，`ctx.effect` 在 unload/HMR 时 `disposeAll()`；同一 Session 只会有一层 wrapper，且不会覆盖其它插件后来替换掉的方法。
+- **可诊断**：`/context-prune status` 是只读的——它报告过滤器与状态文件是否一致、最近的请求统计与恢复失败原因，不安装、不修复、不写文件。
 - **折叠摘要不归本插件管**：过滤发生在 `Session.deriveMessages()`，Billion Context 的折叠发生在 provider wire 之后。若 bili 在裁剪点之后插入一条**新 id** 的摘要消息，它不在 `droppedIds` 里，会照常进入请求（`scripts/cut-filter-test.mts` 第 10 节固化这条语义：只按 id 删，不按区间或位置删）。反之，被丢弃的 id 消失可能让 bili 丢掉折叠覆盖，它按 client-side rewrite 自行重锚，本插件不写它的 ledger。
 - **外部 owner 只做告知**：Billion Context 在 native 模式下自己投影 provider 请求，本插件不再写任何 provider/日志状态，因此探测结果只进回执（`billion-context: native · generation …`），不再阻断点击。
 

@@ -23,10 +23,12 @@ rc 版本与正式版分别记录：rc 环境上的通过结果不能外推到�
 
 ```bash
 cd /d/git/dsh-context-editor && node scripts/release-acceptance.mts   # 只读，PASS/FAIL/MANUAL/INFO
-cd /d/git/dsh-context-editor && node scripts/check-all.mts            # 9 套测试
+cd /d/git/dsh-context-editor && node scripts/check-all.mts            # 12 套测试
 ```
 
-`release-acceptance.mts` 检查：Node 版本、DSH 版本与 peer 一致性、profile entry、同 profile 的第三方 owner 版本、入口是否仍注册 admission、源码里是否出现 `sessions.fork` / `forkSession` / `openSession`、**源码里是否出现 `session.append(` / `surfaceOp`（日志必须保持关闭）**、必需文档、注册脚本是否存在。
+`release-acceptance.mts` 检查：Node 版本、DSH 版本与 peer 一致性、profile entry、同 profile 的第三方 owner 版本、入口是否仍注册 admission、源码里是否出现 `sessions.fork` / `forkSession` / `openSession`、**源码里是否出现 `session.append(` / `surfaceOp`（日志必须保持关闭）**、**request seam（`dsh-agent-loop` 是否仍从 `session.deriveMessages()` 构建并 `markAgentLoopRequest`）**、必需文档、注册脚本是否存在。
+
+`check-all.mts` 的 12 套：cut filter、filter registry（生命周期）、cut store（状态/并发）、command、status、真实宿主 Session 请求路径、idle gate、V4 format invariants、wiring、bili probe、cost model、release acceptance。
 
 ## 3. Canary 清单（隔离 Session）
 
@@ -39,6 +41,9 @@ cd /d/git/dsh-context-editor && node scripts/check-all.mts            # 9 套测
 6. 重启 GUI 打开同一会话 → 必须能正常加载；再发一条消息，确认 cut 仍生效（`agent/pre-step` 从 `cuts.json` 重装，`scripts/cut-store-test.mts` 与 `scripts/format-invariant-test.mts` 兜底）。
 7. bili 侧应出现「某一轮请求的消息数明显低于 surface 节点数」的现象；若出现 `pf_delta_reanchor` 循环，说明 provider 侧不接受历史收缩，应改用 `/context-prune clear` 回退。
 7.1 若该会话在 bili 侧已有折叠：点击后再发消息，日志里应只出现良性的 `covered id(s) no longer on the wire` / `fold snapshot retained, nothing reaped`；折叠摘要若以**新 id** 重新进入请求属正常（见 `docs/09`「折叠摘要不归本插件管」）。
+8. `/context-prune status` → 必须报 `filter: installed`、`stored state: valid`、`consistency: consistent`，并且这次调用**不改变**日志与状态文件（前后字节一致）。
+9. 重载插件（HMR 或重启 DSH）后，旧 Session 对象上不应残留 wrapper：再次 `status` 时若过滤器尚未重装应显示 `stored only`，发一条消息后重装成功再变回 `consistent`。
+10. 手动把 `cuts.json` 改成 `not json` → 打开会话仍能加载；`status` 报 `stored state: invalid` 与 `consistency: not comparable`；此时 truncate 必须被拒绝并说明原因，且文件字节保持不变（对照 `scripts/cut-store-test.mts` 第 5 节）。
 
 ## 4. 每次操作的审计字段
 
@@ -46,6 +51,8 @@ cd /d/git/dsh-context-editor && node scripts/check-all.mts            # 9 套测
 
 - 包含：边界（turn、边界 message id）、保留与丢弃的消息数、按字符估算的 token、`the stored log is untouched` 说明、cut point 文件路径、cache 估算（无价格表则 `not priced`）、bili 探测结果、operation id。
 - 不包含：被丢弃消息的正文副本。插件不保存第二份载荷，`operation` 只是这些结构的哈希（`src/turn-cut-command.ts`）。
+
+`/context-prune status` 另外只输出：过滤器是否安装、边界 id、记录 id 的**数量**、请求统计（applications / last kept / last dropped / last missing / 全 stale / 部分 stale）、状态文件种类与路径、本 Session 的 cut 摘要、一致性结论、最近一次恢复失败的原因。它不输出 dropped id 全列表，也不输出消息正文。
 
 ## 5. 明确不宣称的事
 
