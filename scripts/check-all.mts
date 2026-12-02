@@ -12,6 +12,8 @@ const scripts = [
   'scripts/turn-cut-command-test.mts',
   // Status diagnostics: read-only, explicit states, memory-vs-disk consistency.
   'scripts/turn-cut-status-test.mts',
+  // Real host Session: the filter changes its derivation and nothing else.
+  'scripts/request-path-test.mts',
   // Idle gate: busy, queued input, missing atomic claim, concurrent claim.
   'scripts/turn-cut-gate-test.mts',
   // Format invariants: why the cut cannot be written into the Session log.

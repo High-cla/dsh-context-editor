@@ -156,6 +156,7 @@ export function createFilterRegistry(): CutFilterRegistry {
       }
       // Keep the exact method object so dispose restores the Session, not a wrapper.
       const original = target.deriveMessages as (this: object) => readonly unknown[]
+      const hadOwnMethod = Object.prototype.hasOwnProperty.call(session, 'deriveMessages')
       const state: MutableState = { afterMessageId: '', droppedIds: Object.freeze([]), drop: new Set<string>(), stats: blankStats() }
       select(state, selection)
       const patched = (): readonly unknown[] => {
@@ -180,7 +181,11 @@ export function createFilterRegistry(): CutFilterRegistry {
       const ref = new WeakRef(session)
       const dispose = (): boolean => {
         // Only restore our own wrapper: a later plugin edit must survive.
-        if (target.deriveMessages === patched) target.deriveMessages = original
+        if (target.deriveMessages === patched) {
+          if (hadOwnMethod) target.deriveMessages = original
+          // A prototype method is never shadowed for longer than the filter lives.
+          else delete (target as { deriveMessages?: unknown }).deriveMessages
+        }
         installed.delete(session)
         targets.delete(ref)
         return true

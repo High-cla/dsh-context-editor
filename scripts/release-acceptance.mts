@@ -80,7 +80,7 @@ if (entryText.includes('post-execute')) {
   row('PASS', 'single ownership', 'no tools/post-execute admission in the entry')
 }
 
-const sources = ['index.ts', 'turn-cut-command.ts', 'cut-filter.ts', 'cut-store.ts', 'turn-cut-gate.ts', 'surface.ts', 'adapters/billion-context.ts', 'cache/cost-model.ts']
+const sources = ['index.ts', 'turn-cut-command.ts', 'cut-filter.ts', 'cut-store.ts', 'turn-cut-gate.ts', 'restore-log.ts', 'surface.ts', 'adapters/billion-context.ts', 'cache/cost-model.ts']
 const forbidden = []
 const writes = []
 for (const file of sources) {
@@ -97,6 +97,28 @@ if (forbidden.length === 0) row('PASS', 'no fork / no navigation', 'no fork, for
 else row('FAIL', 'no fork / no navigation', forbidden.join(', '))
 if (writes.length === 0) row('PASS', 'log stays closed', 'no session.append or surfaceOp in the ' + sources.length + ' plugin source(s)')
 else row('FAIL', 'log stays closed', 'the cut must not write the log: ' + writes.join(', '))
+
+// 5b. The seam this plugin wraps: the host request builder must still derive messages there.
+// It is a documented public method, not a plugin extension point, so drift is a release risk.
+{
+  const hostRoot = join(dshHome, '..', 'AppData', 'Roaming', 'npm', 'node_modules', '@deepseek-ai', 'dsh', 'node_modules', '@deepseek-ai')
+  const loopText = read(join(hostRoot, 'dsh-agent-loop', 'lib', 'index.js'))
+  const sessionText = read(join(hostRoot, 'dsh-session', 'lib', 'index.js'))
+  if (loopText === undefined || sessionText === undefined) {
+    row('MANUAL', 'request seam', 'the installed dsh-agent-loop/dsh-session build is unreadable here; confirm by hand that the request builder still calls Session.deriveMessages()')
+  } else {
+    const callsDerive = /session\.deriveMessages\(\)/.test(loopText)
+    const marksRequest = /markAgentLoopRequest/.test(loopText)
+    const sessionExposes = /deriveMessages\(\) \{/.test(sessionText)
+    if (callsDerive && marksRequest && sessionExposes) {
+      row('PASS', 'request seam', 'the agent loop still builds its request from session.deriveMessages() and marks it with markAgentLoopRequest')
+    } else if (!callsDerive) {
+      row('FAIL', 'request seam', 'dsh-agent-loop no longer calls session.deriveMessages(); the request-side cut would silently stop applying')
+    } else {
+      row('FAIL', 'request seam', 'the seam shape changed (markAgentLoopRequest ' + String(marksRequest) + ', Session.deriveMessages ' + String(sessionExposes) + '); re-verify before release')
+    }
+  }
+}
 
 // 6. Documentation required by the release: implementation, behavior, acceptance.
 for (const doc of ['docs/05-implementation-and-tests.md', 'docs/09-manual-prune-button.md', 'docs/11-release-acceptance.md']) {
