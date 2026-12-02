@@ -2,8 +2,7 @@
  * Receipts and diagnostics: every user-visible line the command prints.
  *
  * Kept out of the handler so the wording, the number formatting and the ordering are
- * testable without a host, and so the handler stays orchestration only
- * (docs/12-follow-up-development-roadmap.md, P2-B).
+ * testable without a host; the output contract is covered by scripts/receipt-test.mts.
  */
 import { createHash } from 'node:crypto'
 import { charsOfMessage, estimateTokens, tokenLabel } from './adapters/token-estimate.ts'
